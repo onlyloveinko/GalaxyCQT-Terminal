@@ -22,6 +22,7 @@ from galaxy_cqt.exchanges.paper import PaperBroker
 from galaxy_cqt.exchanges.prints import fetch_public_prints
 from galaxy_cqt.exchanges.symbols import TF_MS, VENUES, base_asset, unified
 from galaxy_cqt.paths import app_data_dir
+from galaxy_cqt.shell.flowmem import FlowMemory
 
 _HK = ZoneInfo("Asia/Hong_Kong")
 _FAILOVER = ("binance", "okx", "bybit")
@@ -150,6 +151,7 @@ class Session(QObject):
         self.lines: dict[str, list[float]] = {}
         self.tape_rows = []
         self.flow_trades: deque = deque(maxlen=24000)
+        self._flows = FlowMemory()
         self._print_token = 0
         self.flow_books: deque = deque(maxlen=180)
         self.flow_liqs: deque = deque(maxlen=2000)
@@ -284,7 +286,7 @@ class Session(QObject):
         self._connect(self.cfg.venue)
         self._load_history()
         self._load_prints()
-        self.log.emit("info", f"GalaxyCQT Terminal 启动 · {VENUES[self.cfg.venue]['label']} · {self._mode_label()}")
+        self.log.emit("info", f"GalaxyCQT Terminal 启动 · {VENUES[self.cfg.venue]['label']} · {self.mode_label()}")
 
     def shutdown(self) -> None:
         self._gen += 1
@@ -355,7 +357,10 @@ class Session(QObject):
     def set_venue(self, venue: str) -> None:
         self.user_locked = True
         self._tried = []
+        self._flows.clear()
         self.flow_trades.clear()
+        self.flow_books.clear()
+        self.flow_liqs.clear()
         self._connect(venue)
         self._load_history()
         self._load_prints()
@@ -368,7 +373,7 @@ class Session(QObject):
         self.broker = self._activate(mode)
         self._seed_quotes_into_broker()
         self._push_account()
-        self.log.emit("info", f"切换到{self._mode_label()}")
+        self.log.emit("info", f"切换到{self.mode_label()}")
         if mode == "live" and not self.secrets.resolve(self.cfg.venue):
             self.log.emit("warning", "实盘没有密钥。可在设置里保存，或使用环境变量。未武装前不会发单。")
 
@@ -382,14 +387,21 @@ class Session(QObject):
         if symbol == self.symbol:
             self._emit_chart()
             return
+        self._flows.remember(self.cfg.venue, self.symbol, self.flow_trades, self.flow_books, self.flow_liqs)
         self.symbol = symbol
         self.cfg.symbol = symbol
         if symbol not in self.cfg.watchlist:
             self.cfg.watchlist.append(symbol)
         self.tape_rows.clear()
-        self.flow_trades.clear()
-        self.flow_books.clear()
-        self.flow_liqs.clear()
+        saved = self._flows.recall(self.cfg.venue, symbol)
+        if saved is None:
+            self.flow_trades = deque(maxlen=24000)
+            self.flow_books = deque(maxlen=180)
+            self.flow_liqs = deque(maxlen=2000)
+        else:
+            self.flow_trades = deque(saved[0], maxlen=24000)
+            self.flow_books = deque(saved[1], maxlen=180)
+            self.flow_liqs = deque(saved[2], maxlen=2000)
         self._book_sample_ms = 0
         self._book = None
         self._emit_chart()
@@ -427,6 +439,19 @@ class Session(QObject):
         self._seed_quotes_into_broker()
         self._push_account()
         self.log.emit("info", "演示账户已重置")
+
+    def reconnect_live(self) -> None:
+        if self.mode != "live":
+            return
+        self.broker = self._activate("live")
+        self._seed_quotes_into_broker()
+        self._push_account()
+
+    def order_book(self):
+        return self._book
+
+    def mode_label(self) -> str:
+        return self._mode_label()
 
     def arm_live(self, armed: bool) -> None:
         if isinstance(self.broker, LiveBroker):
@@ -607,7 +632,7 @@ class Session(QObject):
                 self.connected = True
                 self.replaying = False
                 self.replay_timer.stop()
-                self.connection.emit("已连接")
+                self.connection.emit("已连上")
             elif payload == "已断开":
                 self.connected = False
                 gen = self._gen

@@ -940,6 +940,12 @@ class ChartPanel(QWidget):
     def set_flow(self, snap: dict) -> None:
         self.flow.set_snapshot(snap)
 
+    def set_view(self, mode: str) -> None:
+        self._set_view(mode)
+
+    def view(self) -> str:
+        return self._view
+
     def _set_view(self, mode: str) -> None:
         self._view = mode
         for key, button in self._view_buttons.items():

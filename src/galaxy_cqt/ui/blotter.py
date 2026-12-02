@@ -3,16 +3,7 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (
-    QComboBox,
-    QHBoxLayout,
-    QPlainTextEdit,
-    QPushButton,
-    QStackedWidget,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from galaxy_cqt.exchanges.symbols import display_symbol
 from galaxy_cqt.shell.tokens import TOKENS
@@ -64,32 +55,28 @@ class Blotter(QTabWidget):
         self.logs.setReadOnly(True)
         self.logs.setFont(mono(12))
         self.logs.setMaximumBlockCount(1000)
-        self.order_kind = QComboBox()
-        self.order_kind.addItems(["当前委托", "条件单"])
-        self.order_stack = QStackedWidget()
-        self.order_stack.addWidget(self.orders)
-        self.order_stack.addWidget(self.conditional)
-        self.order_kind.currentIndexChanged.connect(self.order_stack.setCurrentIndex)
-        orders_page = QWidget()
-        orders_layout = QVBoxLayout(orders_page)
-        orders_layout.setContentsMargins(0, 0, 0, 0)
-        orders_layout.setSpacing(0)
-        switch = QHBoxLayout()
-        switch.setContentsMargins(4, 2, 4, 2)
-        switch.addWidget(self.order_kind)
-        switch.addStretch(1)
-        orders_layout.addLayout(switch)
-        orders_layout.addWidget(self.order_stack, 1)
         self.addTab(self.positions, "持仓")
-        self.addTab(orders_page, "委托")
+        self.addTab(self.orders, "当前委托")
+        self.addTab(self.conditional, "条件单")
         self.addTab(self.fills, "成交")
         self.addTab(self.history, "历史")
+        self.addTab(self.logs, "日志")
         self._order_ids: list[tuple[str, str]] = []
         self._pos_symbols: list[str] = []
+        self.backtest_index = -1
+        self.flow_index = -1
 
-    def show_orders(self, conditional: bool) -> None:
-        self.setCurrentIndex(1)
-        self.order_kind.setCurrentIndex(1 if conditional else 0)
+    def attach_backtest(self, widget: QWidget) -> None:
+        self.backtest_index = self.addTab(widget, "回测")
+
+    def attach_flow(self, widget: QWidget) -> None:
+        self.flow_index = self.addTab(widget, "订单流")
+
+    def show_index(self, index: int | None) -> None:
+        if index is None:
+            return
+        if 0 <= index < self.count():
+            self.setCurrentIndex(index)
 
     def append_log(self, level: str, message: str) -> None:
         color = TOKENS.negative if level == "warning" else TOKENS.text

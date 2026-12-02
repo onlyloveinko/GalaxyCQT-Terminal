@@ -408,6 +408,7 @@ class OrderTicket(QWidget):
         self.symbol = "BTC/USDT:USDT"
         self._side = "buy"
         self._qty_edited = False
+        self._qty_seeded = False
         self._price_edited = False
         self._last = 0.0
         self._context = None
@@ -585,6 +586,7 @@ class OrderTicket(QWidget):
         self.symbol = symbol
         self.unit.setText(base_asset(symbol))
         self._qty_edited = False
+        self._qty_seeded = False
         self._price_edited = False
         self._set_side(self._side)
 
@@ -594,6 +596,9 @@ class OrderTicket(QWidget):
             self._last = ticker.last
             if not self._price_edited:
                 self.price.setText(px(ticker.last).replace(",", ""))
+            if not self._qty_seeded and not self._qty_edited:
+                self.qty_edit.setText("0.01" if ticker.last >= 100 else "1")
+                self._qty_seeded = True
         if abs(self.lev.value() - leverage) > 0.1 and not self.lev.hasFocus():
             self.lev.setValue(leverage)
         if margin_mode == "isolated":
@@ -619,14 +624,8 @@ class OrderTicket(QWidget):
         if snapshot is None and self._context:
             snapshot = self._context[1]
         price = self._float(self.price.text()) or self._last
-        equity = snapshot.equity if snapshot else 0
         stop_px = self._float(self.sl.text())
         entry = price or self._last
-        if self.risk.value() > 0 and stop_px and entry and equity and not self.qty_edit.hasFocus():
-            distance = abs(entry - stop_px)
-            if distance > 0:
-                sized = equity * (self.risk.value() / 100.0) / distance
-                self.qty_edit.setText(f"{sized:.6f}".rstrip("0").rstrip("."))
         amount = self._float(self.qty_edit.text())
         if stop_px and entry and amount:
             self.loss.setText(f"最多亏 {usd(abs(entry - stop_px) * amount)}")

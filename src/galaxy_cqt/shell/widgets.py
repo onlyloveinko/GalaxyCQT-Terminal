@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -16,22 +16,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from galaxy_cqt.exchanges.symbols import display_symbol
 from galaxy_cqt.shell.commands import Command, filter_commands
-from galaxy_cqt.shell.links import GROUPS
-from galaxy_cqt.shell.status import DeskStatus
+from galaxy_cqt.shell.search import search_symbols
+from galaxy_cqt.shell.status import DeskStatus, connection_line
 from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.ui.theme import mono
 
 
 class HeaderBar(QWidget):
-    """全局顶栏：品种搜索和联动组。"""
+    """全局顶栏：品种搜索。"""
 
     symbol_chosen = Signal(str)
-    link_changed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(28)
+        self._universe: list[str] = []
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 2, 8, 2)
         layout.setSpacing(8)
@@ -43,39 +44,47 @@ class HeaderBar(QWidget):
         self.search.setFont(mono(12))
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self._submit)
-        self.search.textChanged.connect(lambda _text: self.set_error(""))
-        self.link = QComboBox()
-        self.link.setFont(mono(11))
-        for group, label in (("off", "联动 关"), ("A", "联动 A"), ("B", "联动 B"), ("C", "联动 C")):
-            self.link.addItem(label, group)
-        self.link.currentIndexChanged.connect(self._link)
+        self.search.textChanged.connect(self._type)
+        self._model = QStringListModel([], self)
+        self._completer = QCompleter(self._model, self)
+        self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self._completer.activated.connect(self._picked)
+        self.search.setCompleter(self._completer)
+        self.error = QLabel("")
+        self.error.setStyleSheet(f"color:{TOKENS.negative};")
         layout.addWidget(mark)
         layout.addWidget(self.search, 1)
-        layout.addWidget(self.link)
+        layout.addWidget(self.error)
+
+    def set_universe(self, symbols: list[str]) -> None:
+        self._universe = list(dict.fromkeys(symbols))
+        self._fill_completer(self.search.text())
 
     def set_symbols(self, symbols: list[str]) -> None:
-        completer = QCompleter(symbols, self)
-        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        self.search.setCompleter(completer)
+        self.set_universe(symbols)
 
     def set_error(self, text: str) -> None:
-        self.search.setToolTip(text)
+        self.error.setText(text)
         self.search.setStyleSheet(f"border:1px solid {TOKENS.negative};" if text else "")
 
-    def set_link_group(self, group: str) -> None:
-        index = max(0, self.link.findData(group if group in GROUPS else "off"))
-        blocked = self.link.blockSignals(True)
-        self.link.setCurrentIndex(index)
-        self.link.blockSignals(blocked)
+    def _type(self, text: str) -> None:
+        self.set_error("")
+        self._fill_completer(text)
+
+    def _fill_completer(self, text: str) -> None:
+        matches = search_symbols(text, self._universe, limit=12)
+        self._model.setStringList([display_symbol(symbol) for symbol in matches])
+
+    def _picked(self, text: str) -> None:
+        if text:
+            self.symbol_chosen.emit(text)
 
     def _submit(self) -> None:
         text = self.search.text().strip()
         if text:
             self.symbol_chosen.emit(text)
-
-    def _link(self) -> None:
-        self.link_changed.emit(str(self.link.currentData()))
 
 
 class WorkspaceBar(QWidget):
@@ -187,12 +196,12 @@ class StatusStrip(QWidget):
         layout.addStretch(1)
 
     def apply(self, status: DeskStatus) -> None:
-        self.connection.setText(status.connection)
-        self.source.setText(status.source)
-        self.latency.setText(status.latency.removeprefix("延迟 "))
+        self.connection.setText(connection_line(status.connection))
+        self.source.setText(f"来源 {status.source}")
+        self.latency.setText(status.latency)
         self.quality.setText(status.quality)
-        self.account.setText(status.account.removeprefix("权益 "))
-        self.mode.setText(status.mode)
+        self.account.setText(status.account)
+        self.mode.setText(f"模式 {status.mode}")
         tone = {
             "实时": TOKENS.positive,
             "样本": TOKENS.warning,

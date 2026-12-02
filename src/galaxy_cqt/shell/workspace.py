@@ -29,11 +29,11 @@ def _panels(**visible: bool) -> dict[str, bool]:
 
 def preset_workspaces() -> list[Workspace]:
     return [
-        Workspace("market", "总览", _panels(watch=True, ticket=True, account=True, blotter=True, context=False), "kline"),
-        Workspace("orderflow", "订单流", _panels(watch=True, ticket=False, account=False, blotter=True, context=False), "footprint"),
+        Workspace("market", "看盘", _panels(watch=True, ticket=True, account=True, blotter=True, context=True), "kline"),
+        Workspace("orderflow", "足迹", _panels(watch=True, ticket=False, account=False, blotter=True, context=False), "footprint"),
         Workspace("scalping", "短线", _panels(watch=False, ticket=True, account=False, blotter=False, context=False), "kline"),
-        Workspace("quant", "研究", _panels(watch=False, ticket=False, account=False, blotter=True, context=False), "kline"),
-        Workspace("portfolio", "持仓", _panels(watch=True, ticket=False, account=True, blotter=True, context=False), "kline"),
+        Workspace("quant", "回测", _panels(watch=False, ticket=False, account=False, blotter=True, context=False), "kline"),
+        Workspace("portfolio", "账户", _panels(watch=True, ticket=False, account=True, blotter=True, context=False), "kline"),
     ]
 
 
@@ -45,6 +45,34 @@ def _clean_panels(raw: object) -> dict[str, bool]:
         if key in PANEL_IDS and isinstance(value, bool):
             panels[key] = value
     return panels
+
+
+_LEGACY_NAMES = {
+    "market": {"Market Overview", "总览"},
+    "orderflow": {"Order Flow", "订单流"},
+    "scalping": {"Scalping"},
+    "quant": {"Quant Research", "研究"},
+    "portfolio": {"Portfolio", "持仓"},
+}
+
+
+def adopt_name(workspace_id: str, saved_name: str, preset_name: str) -> str:
+    """旧的预设名换成现在的中文名。用户自己起的名字保留。"""
+    if saved_name in _LEGACY_NAMES.get(workspace_id, set()):
+        return preset_name
+    return saved_name
+
+
+def migrate_window_state(workspace_id: str, workspaces: dict, window_state: str) -> tuple[str, dict, str]:
+    """全局停靠并进当前工作区，然后清掉 window_state。启动布局只认工作区。"""
+    if not isinstance(window_state, str) or not window_state:
+        return workspace_id or "market", dict(workspaces or {}), ""
+    saved = dict(workspaces or {})
+    current = dict(saved.get(workspace_id) or {})
+    if not current.get("state"):
+        current["state"] = window_state
+        saved[workspace_id] = current
+    return workspace_id or "market", saved, ""
 
 
 def clean_saved(raw: object) -> dict:
@@ -82,7 +110,7 @@ class WorkspaceBook:
         for key, patch in clean_saved(saved).items():
             current = self.items.get(key) or Workspace(key, patch.get("name") or key, _panels(context=True))
             if "name" in patch:
-                current.name = patch["name"]
+                current.name = adopt_name(key, patch["name"], current.name)
             if "panels" in patch:
                 merged = dict(current.panels)
                 merged.update(patch["panels"])

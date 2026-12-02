@@ -164,6 +164,29 @@ def _bucket(price: float, step: float) -> float:
     return round(price / step) * step
 
 
+def footprint_board(trades, columns: int = 12, rows: int = 18) -> tuple[list[FootprintBar], float, int]:
+    """多列足迹。一根合计柱不是订单流，跨度够就至少拆成 8 列。"""
+    clean = []
+    for trade in trades:
+        price = float(getattr(trade, "price", 0) or 0)
+        size = float(getattr(trade, "size", 0) or 0)
+        ts = int(getattr(trade, "ts", 0) or 0)
+        if price > 0 and size > 0 and ts > 0:
+            clean.append(trade)
+    if len(clean) < 2:
+        return [], 0.0, 0
+    clean.sort(key=lambda item: int(item.ts))
+    span = int(clean[-1].ts) - int(clean[0].ts)
+    step_ms = column_ms(span)
+    if span >= 8_000:
+        step_ms = min(step_ms, max(span // 8, 1_000))
+    last = float(clean[-1].price)
+    prices = [float(item.price) for item in clean]
+    step = fit_step(min(prices), max(prices), last, rows=rows)
+    bars = build_footprints(clean, step_ms, step, limit=columns)
+    return bars, step, step_ms
+
+
 def build_footprints(trades, tf_ms: int, step: float, limit: int = 14) -> list[FootprintBar]:
     if tf_ms <= 0:
         tf_ms = 60_000

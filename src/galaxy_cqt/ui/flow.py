@@ -20,6 +20,7 @@ from galaxy_cqt.core.orderflow import (
     depth_bands,
     fetch_okx_gex,
     fit_step,
+    footprint_board,
     liq_heatmap,
     session_volume,
     tpo_profile,
@@ -383,6 +384,110 @@ class ProfileStrip(QWidget):
                 painter.drawLine(4, int(y + row_h / 2), self.width() - 4, int(y + row_h / 2))
         painter.setPen(QColor("#8B939F"))
         painter.drawText(6, self.height() - 6, f"VA {px(va_low)}–{px(va_high)}")
+
+
+class OrderFlowRail(QWidget):
+    """图右侧的足迹。每一列是一根 K 线拆开的主动卖 × 主动买，不是一根合计柱。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.snap: dict | None = None
+        self.setMinimumWidth(440)
+
+    def set_snapshot(self, snap: dict) -> None:
+        self.snap = snap
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
+        trades = [item for item in ((self.snap or {}).get("trades") or []) if item.price > 0 and item.size > 0 and item.ts > 0]
+        if len(trades) < 2:
+            _empty(painter, self.rect(), "订单流在图右侧。正在回补逐笔，凑够多列才画。")
+            return
+        columns = max(6, min(10, int((self.width() - 80) / 78)))
+        bars, step, step_ms = footprint_board(trades, columns=columns, rows=16)
+        if len(bars) < 2 or step <= 0:
+            _empty(painter, self.rect(), "逐笔还挤在同一时刻，订单流需要多列。")
+            return
+        last = (self.snap or {}).get("last") or bars[-1].close
+        self._paint_board(painter, bars, step, step_ms, last)
+
+    def _paint_board(self, painter, bars, step: float, step_ms: int, last: float) -> None:
+        prices = [cell.price for bar in bars for cell in bar.cells]
+        lo = min(prices) - step
+        hi = max(prices) + step
+        if hi <= lo:
+            hi = lo + step
+        span = bars[-1].ts - bars[0].ts
+        painter.setPen(QColor("#8B939F"))
+        painter.setFont(mono(11))
+        painter.drawText(8, 16, f"订单流  卖 × 买  {len(bars)} 列  {_dur(step_ms)}一列  覆盖 {_dur(max(span, step_ms))}")
+        left, top, bottom, axis = 6, 24, 32, 62
+        plot_w = max(self.width() - left - axis, 1)
+        plot_h = max(self.height() - top - bottom, 1)
+        slot = plot_w / len(bars)
+        peak = max((max(cell.buy, cell.sell) for bar in bars for cell in bar.cells), default=1) or 1
+
+        def y_of(price: float) -> float:
+            return top + (hi - price) / (hi - lo) * plot_h
+
+        painter.setPen(QColor("#161A20"))
+        for index in range(1, 5):
+            y = int(y_of(lo + (hi - lo) * index / 5))
+            painter.drawLine(left, y, left + int(plot_w), y)
+        for index, bar in enumerate(bars):
+            x = left + index * slot
+            cells = {round(cell.price / step) * step: cell for cell in bar.cells}
+            poc_price = max(bar.cells, key=lambda cell: cell.total).price if bar.cells else 0
+            if bar.high and bar.low:
+                painter.setPen(QPen(QColor("#6B7380"), 1))
+                painter.drawLine(int(x + slot / 2), int(y_of(bar.high)), int(x + slot / 2), int(y_of(bar.low)))
+            for cell in bar.cells:
+                y1 = y_of(cell.price + step / 2)
+                y2 = y_of(cell.price - step / 2)
+                top_y = int(min(y1, y2))
+                height = max(int(abs(y2 - y1)) - 1, 1)
+                sell_key = round((cell.price - step) / step) * step
+                buy_key = round((cell.price + step) / step) * step
+                sell_below = cells.get(sell_key).sell if cells.get(sell_key) else 0.0
+                buy_above = cells.get(buy_key).buy if cells.get(buy_key) else 0.0
+                buy_hot = sell_below > 0 and cell.buy >= sell_below * 3
+                sell_hot = buy_above > 0 and cell.sell >= buy_above * 3
+                half = max(int(slot / 2) - 1, 1)
+                sell_a = int(36 + 180 * min(cell.sell / peak, 1))
+                buy_a = int(36 + 180 * min(cell.buy / peak, 1))
+                painter.fillRect(int(x) + 1, top_y, half, height, QColor(240, 97, 109, sell_a if cell.sell else 18))
+                painter.fillRect(int(x) + 1 + half, top_y, half, height, QColor(61, 220, 151, buy_a if cell.buy else 18))
+                if sell_hot or buy_hot:
+                    painter.setPen(QPen(QColor("#F0616D" if sell_hot and not buy_hot else "#3DDC97"), 1))
+                    painter.drawRect(int(x) + 1, top_y, max(int(slot) - 3, 1), height)
+                if abs(cell.price - poc_price) <= step * 0.51:
+                    painter.setPen(QPen(QColor("#D4A017"), 1))
+                    painter.drawRect(int(x) + 1, top_y, max(int(slot) - 3, 1), height)
+                if slot >= 56 and height >= 12:
+                    painter.setFont(mono(8))
+                    painter.setPen(QColor("#F0616D"))
+                    painter.drawText(int(x) + 2, top_y, half - 2, height, Qt.AlignmentFlag.AlignCenter, _lot(cell.sell))
+                    painter.setPen(QColor("#3DDC97"))
+                    painter.drawText(int(x) + half, top_y, half - 2, height, Qt.AlignmentFlag.AlignCenter, _lot(cell.buy))
+            painter.setFont(mono(9))
+            painter.setPen(QColor("#3DDC97") if bar.delta >= 0 else QColor("#F0616D"))
+            painter.drawText(int(x), top + plot_h + 1, int(slot), 12, Qt.AlignmentFlag.AlignCenter, _lot(bar.delta))
+            painter.setPen(QColor("#6B7380"))
+            stamp = datetime.fromtimestamp(bar.ts / 1000, tz=_HK).strftime("%H:%M:%S" if slot >= 70 else "%H:%M")
+            painter.drawText(int(x), self.height() - 16, int(slot), 12, Qt.AlignmentFlag.AlignCenter, stamp)
+        painter.setFont(mono(9))
+        for index in range(6):
+            price = lo + (hi - lo) * index / 5
+            y = int(y_of(price))
+            painter.setPen(QColor("#8B939F"))
+            painter.drawText(left + int(plot_w) + 4, y - 7, 56, 14, Qt.AlignmentFlag.AlignLeft, px(price))
+        if lo <= last <= hi:
+            y = int(y_of(last))
+            painter.fillRect(left + int(plot_w) + 2, y - 8, 56, 16, QColor("#D4A017"))
+            painter.setPen(QColor(TOKENS.canvas))
+            painter.drawText(left + int(plot_w) + 4, y - 8, 54, 16, Qt.AlignmentFlag.AlignVCenter, px(last))
 
 
 class _Canvas(QWidget):

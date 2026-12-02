@@ -25,3 +25,11 @@ def parse_symbol(text: str) -> str:
         return parse_user_symbol(text)
     except ValueError:
         return ""
+
+
+def symbol_error(text: str) -> str:
+    try:
+        parse_user_symbol(text)
+    except ValueError as exc:
+        return str(exc)
+    return ""

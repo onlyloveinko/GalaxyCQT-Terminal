@@ -31,10 +31,14 @@ def quality_label(connected: bool, replaying: bool, age_ms: int | None) -> str:
 
 def latency_label(age_ms: int | None) -> str:
     if age_ms is None or age_ms < 0:
-        return "延迟 —"
+        return "行情年龄 —"
     if age_ms < 1_000:
-        return f"延迟 {age_ms} 毫秒"
-    return f"延迟 {age_ms / 1000:.1f} 秒"
+        return f"行情年龄 {age_ms} 毫秒"
+    return f"行情年龄 {age_ms / 1000:.1f} 秒"
+
+
+def connection_line(value: str) -> str:
+    return f"连接 {value}"
 
 
 def describe_status(

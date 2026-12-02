@@ -5,6 +5,7 @@ from galaxy_cqt.core.orderflow import (
     build_footprints,
     column_ms,
     fit_step,
+    footprint_board,
     gex_book,
     price_step,
     tpo_profile,
@@ -109,6 +110,14 @@ def test_gex_dealer_short_sign_and_flip():
     assert book.call_wall == 110
     assert book.flip is not None
     assert 90 < book.flip <= 110
+
+
+def test_footprint_board_splits_a_span_into_many_columns():
+    trades = [_trade(1_000 + index * 8_000, 100 + (index % 5) * 0.1, 0.2, "buy" if index % 2 == 0 else "sell") for index in range(16)]
+    bars, step, step_ms = footprint_board(trades, columns=12)
+    assert step > 0
+    assert step_ms > 0
+    assert len(bars) >= 8
 
 
 def test_column_and_bracket_follow_the_print_span():

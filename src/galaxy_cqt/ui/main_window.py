@@ -23,7 +23,8 @@ from galaxy_cqt.ui.backtest_panel import BacktestPanel
 from galaxy_cqt.ui.blotter import Blotter
 from galaxy_cqt.ui.chart import ChartPanel
 from galaxy_cqt.ui.dialogs import AboutDialog, ArmDialog, SettingsDialog, ShortcutDialog, StrategyEditor, confirm
-from galaxy_cqt.ui.flow import FlowBoard, ProfileStrip
+from galaxy_cqt.shell.orders import blotter_index
+from galaxy_cqt.ui.flow import FlowBoard, OrderFlowRail, ProfileStrip
 from galaxy_cqt.ui.formatters import clock_text
 from galaxy_cqt.ui.panels import AccountPanel, BookPanel, OrderTicket, TickerBar, TradesTape, Watchlist
 from galaxy_cqt.ui.session import Session
@@ -65,6 +66,7 @@ class MainWindow(QMainWindow):
         self.backtest = BacktestPanel(self.session)
         self.flow_board = FlowBoard()
         self.profile = ProfileStrip()
+        self.orderflow = OrderFlowRail()
         self.bottom = QStackedWidget()
         self.bottom.addWidget(self.blotter)
         self.bottom.addWidget(self.flow_board)
@@ -75,9 +77,9 @@ class MainWindow(QMainWindow):
         book_tape.addWidget(self.tape)
         book_tape.setSizes([340, 180])
         center.addWidget(self.chart)
-        center.addWidget(self.profile)
+        center.addWidget(self.orderflow)
         center.addWidget(book_tape)
-        center.setSizes([820, 160, 280])
+        center.setSizes([640, 520, 260])
         self.inner = QMainWindow()
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setDockNestingEnabled(True)
@@ -311,9 +313,7 @@ class MainWindow(QMainWindow):
         self.links = LinkBus()
         for panel_id in ("chart", "watch", "context", "header"):
             self.links.bind(panel_id, cfg.link_group)
-        self.header.set_link_group(cfg.link_group)
         self.header.symbol_chosen.connect(self._search_symbol)
-        self.header.link_changed.connect(self._set_link_group)
         self.nav.workspace_changed.connect(lambda workspace_id: self._apply_workspace(workspace_id))
         self.nav.save_requested.connect(self._save_workspace)
         self.nav.rename_requested.connect(self._rename_workspace)
@@ -353,7 +353,7 @@ class MainWindow(QMainWindow):
                 self.docks.apply_visibility(item.panels)
         else:
             self.docks.apply_visibility(item.panels)
-        self.chart._set_view(item.chart_view)
+        self.chart.set_view(item.chart_view)
         if item.id == "quant":
             self.bottom.setCurrentWidget(self.backtest)
         elif item.id == "orderflow":
@@ -433,7 +433,6 @@ class MainWindow(QMainWindow):
         lines = [
             display_symbol(self.session.symbol),
             self.session.timeframe,
-            f"联动 {group if group != 'off' else '关'}",
         ]
         if cross is not None:
             lines.append(f"十字线 {cross.price:.1f}")
@@ -481,7 +480,7 @@ class MainWindow(QMainWindow):
         status = describe_status(
             connection=self._conn_text,
             source=source,
-            mode=self.session._mode_label(),
+            mode=self.session.mode_label(),
             account=account,
             connected=self.session.connected,
             replaying=self.session.replaying,
@@ -493,6 +492,7 @@ class MainWindow(QMainWindow):
     def _refresh_flow(self) -> None:
         snap = self.session.flow_snapshot()
         self.chart.set_flow(snap)
+        self.orderflow.set_snapshot(snap)
         self.profile.set_snapshot(snap)
         self.flow_board.set_snapshot(snap)
 
@@ -510,7 +510,7 @@ class MainWindow(QMainWindow):
 
     def _on_ticker(self, ticker) -> None:
         self.ticker.set_ticker(self.session.symbol, ticker)
-        self.book.set_book(self.session._book, ticker.last if ticker else 0)
+        self.book.set_book(self.session.order_book(), ticker.last if ticker else 0)
         self.ticket.set_market(ticker, self._snap, self.session.cfg.leverage, self.session.cfg.margin_mode)
         self._refresh_status()
 
@@ -598,16 +598,16 @@ class MainWindow(QMainWindow):
             return
         side = "买入" if order.side == "buy" else "卖出"
         name = display_symbol(order.symbol)
+        page = blotter_index(order.status)
         if order.status == "filled":
             price = f" @ {order.avg_price:,.2f}" if order.avg_price else ""
             self.ticket.set_notice(f"已成交 {side} {order.filled_qty:g} {name}{price}")
-            self.blotter.setCurrentIndex(0)
         elif order.status == "untriggered":
             self.ticket.set_notice(f"条件单已提交 {side} {order.qty:g} {name}")
-            self.blotter.show_orders(True)
         else:
             self.ticket.set_notice(f"已挂单 {side} {order.qty:g} {name}")
-            self.blotter.show_orders(False)
+        self.blotter.show_index(page)
+        self.bottom.setCurrentWidget(self.blotter)
 
     def _leverage(self, leverage: float) -> None:
         self.session.cfg.leverage = leverage

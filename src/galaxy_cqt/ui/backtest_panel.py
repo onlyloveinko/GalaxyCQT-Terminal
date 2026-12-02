@@ -238,6 +238,9 @@ class BacktestPanel(QWidget):
         self.strategy.currentIndexChanged.connect(self._on_strategy)
         self._fill_symbols()
 
+    def running_job(self) -> _Run | None:
+        return self._job
+
     def reload_strategies(self) -> None:
         current = self.strategy.currentText()
         self.strategy.blockSignals(True)

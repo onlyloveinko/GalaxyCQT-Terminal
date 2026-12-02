@@ -66,7 +66,6 @@ QToolBar {{
 }}
 QDockWidget {{
   border: 1px solid {LINE};
-  titlebar-close-icon: none;
   color: {MUTED};
 }}
 QDockWidget::title {{

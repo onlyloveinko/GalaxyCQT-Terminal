@@ -5,8 +5,9 @@ import pytest
 from galaxy_cqt.core.config import AppConfig
 from galaxy_cqt.shell.commands import Command, CommandRegistry, filter_commands
 from galaxy_cqt.shell.links import LinkBus
-from galaxy_cqt.shell.search import parse_symbol, search_symbols
-from galaxy_cqt.shell.status import describe_status, quality_label
+from galaxy_cqt.shell.orders import blotter_index
+from galaxy_cqt.shell.search import parse_symbol, search_symbols, symbol_error
+from galaxy_cqt.shell.status import connection_line, describe_status, latency_label, quality_label
 from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.shell.workspace import WorkspaceBook, preset_workspaces
 
@@ -28,7 +29,7 @@ def test_tokens_match_the_v2_palette():
 
 def test_workspace_presets_cover_the_five_desks():
     names = [item.name for item in preset_workspaces()]
-    assert names == ["总览", "订单流", "短线", "研究", "持仓"]
+    assert names == ["看盘", "足迹", "短线", "回测", "账户"]
     book = WorkspaceBook()
     assert book.get("orderflow").chart_view == "footprint"
     assert book.get("scalping").panels["ticket"] is True
@@ -46,7 +47,7 @@ def test_workspace_save_rename_and_reset():
     assert restored.get("market").panels["watch"] is False
     reset = restored.reset("market")
     assert reset is not None
-    assert reset.name == "总览"
+    assert reset.name == "看盘"
     assert reset.state == ""
     assert reset.panels["watch"] is True
 
@@ -56,12 +57,12 @@ def test_config_keeps_workspace_and_link_group(tmp_path):
     cfg = AppConfig()
     cfg.workspace_id = "quant"
     cfg.link_group = "B"
-    cfg.workspaces = {"quant": {"name": "研究", "chart_view": "kline", "panels": {"blotter": True}}}
+    cfg.workspaces = {"quant": {"name": "我的回测", "chart_view": "kline", "panels": {"blotter": True}}}
     cfg.save(path)
     loaded = AppConfig.load(path)
     assert loaded.workspace_id == "quant"
     assert loaded.link_group == "B"
-    assert loaded.workspaces["quant"]["name"] == "研究"
+    assert loaded.workspaces["quant"]["name"] == "我的回测"
 
 
 def test_link_group_does_not_cross_groups():
@@ -85,6 +86,12 @@ def test_symbol_search_and_parse():
     assert search_symbols("", universe, limit=2) == universe[:2]
     assert parse_symbol("btcusdt") == "BTC/USDT:USDT"
     assert parse_symbol("") == ""
+    assert symbol_error("???") == "无法识别合约：???"
+    assert blotter_index("filled") == 0
+    assert blotter_index("open") == 1
+    assert blotter_index("partial") == 1
+    assert blotter_index("untriggered") == 2
+    assert blotter_index("rejected") is None
 
 
 def test_command_filter_prefers_a_prefix():
@@ -103,7 +110,7 @@ def test_status_uses_words_for_every_field():
     assert quality_label(True, False, 5_000) == "延迟"
     assert quality_label(True, False, 20_000) == "陈旧"
     status = describe_status(
-        connection="已连接",
+        connection="已连上",
         source="OKX SWAP",
         mode="演示",
         account="权益 100,000.00 USDT",
@@ -111,8 +118,10 @@ def test_status_uses_words_for_every_field():
         replaying=False,
         age_ms=120,
     )
-    assert status.connection == "已连接"
-    assert status.latency == "延迟 120 毫秒"
+    assert status.connection == "已连上"
+    assert latency_label(120) == "行情年龄 120 毫秒"
+    assert status.latency == "行情年龄 120 毫秒"
+    assert connection_line(status.connection) == "连接 已连上"
     assert status.quality == "实时"
     assert "USDT" in status.account
     assert status.mode == "演示"
