@@ -1,10 +1,20 @@
 # Galaxy CryptoQuantandTrading Terminal
 
-缩写 GalaxyCQT Terminal。窗口标题是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台。
+缩写 GalaxyCQT Terminal。窗口标题是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台，给看盘、模拟下单和回测用。
 
-演示和模拟在本机撮合，不需要 API 密钥，打开就能看盘、下模拟单、跑回测。实盘默认关闭，武装后才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
+演示和模拟在本机撮合，不需要 API 密钥。实盘默认关闭，武装后才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
 
-支持 Binance USDT-M、Bybit Linear、OKX SWAP。行情走交易所公开 WebSocket（标记价、指数价、资金费）。CCXT 负责历史 K 线、市场精度和实盘委托。某个交易所连不上时，会按 Binance → OKX → Bybit 切换；都没有行情时，状态栏写成「样本回放」，盘面用内置样本继续走，不假装那是实时成交。
+下面这张图是演示模式连上 OKX 公开行情后的盘面。底栏那笔 0.01 BTC 多仓是本机模拟市价买入，没有发到交易所。
+
+![GalaxyCQT Terminal 盘面：K 线、盘口、逐笔、委托票和模拟持仓](docs/images/desk.png)
+
+## 盘面
+
+顶栏是最新价、24 小时涨跌、标记价、指数价、资金费和距下次结算的倒计时。左边是自选，中间是图，图右侧是量分布，再往右是盘口和逐笔，最右是委托票和账户。底栏是持仓、当前委托、条件单、成交、历史、回测、订单流和日志。状态栏写着连接、交易所、香港时间，以及演示 / 模拟 / 实盘。
+
+图上的周期是 1 分钟、5 分钟、15 分钟、1 小时、4 小时、1 日。可以叠 EMA、VWAP，也可以点「水平线」在图上标价。K 线默认用 TradingView Lightweight Charts 4.2.1（Apache-2.0）。WebEngine 起不来时改用内置 Qt 绘图，菜单「视图 → 图表」可以手动切换。
+
+画布 `#0A0C0F`，面板 `#111418`，强调色 `#D4A017`。涨 `#3DDC97`，跌 `#F0616D`。文字是 IBM Plex Sans，价格和数量是 IBM Plex Mono。字体按 SIL Open Font License 随程序分发。
 
 ## 安装
 
@@ -16,7 +26,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-Linux 上跑界面还需要 Qt 的图形库（WebEngine、xcb、字体）。Windows 安装 PySide6 时一般会带上。
+Windows 上 PySide6 会带上 Qt。Linux 上还要有图形会话，以及 Qt 的 xcb 平台插件（常见缺的是 `libxcb` 和 `libxkbcommon`）。没有显示器时界面起不来。
 
 ## 运行
 
@@ -30,7 +40,7 @@ galaxy-cqt
 PYTHONPATH=src python -m galaxy_cqt
 ```
 
-第一次进入的是演示账户，默认 100,000 USDT，存在内存里。菜单「文件 → 重置演示账户」可以清空。切到「模拟」后，持仓和委托写在本机应用数据目录的 `paper_account.json`。
+第一次进入的是演示账户，默认 100,000 USDT，只放在内存里。菜单「文件 → 重置演示账户」可以清空。切到「模拟」后，持仓和委托写在本机应用数据目录的 `paper_account.json`。
 
 应用数据目录：
 
@@ -38,9 +48,13 @@ PYTHONPATH=src python -m galaxy_cqt
 - macOS：`~/Library/Application Support/galaxy-cqt`
 - Linux：`~/.local/share/galaxy-cqt`
 
-可用环境变量 `GALAXY_CQT_DATA_DIR` 改到别处。布局、自选和最近一次回测都放在这个目录。
+可用环境变量 `GALAXY_CQT_DATA_DIR` 改到别处。布局、自选和最近一次回测都放在这个目录。以前用 `wuyin-desk` 这个目录名保存的模拟账户不会自动迁过来。
+
+行情线程：`GALAXY_CQT_FEED=native`（默认）、`pro`（ccxt.pro）、`auto`（原生失败后再试 pro）。
 
 ## 演示、模拟、实盘
+
+支持 Binance USDT-M、Bybit Linear、OKX SWAP。行情走交易所公开 WebSocket，带标记价、指数价和资金费。CCXT 负责历史 K 线、市场精度和实盘委托。某个交易所连不上时，会按 Binance → OKX → Bybit 切换。都没有行情时，状态栏写成「样本回放」，盘面用内置样本继续走，不假装那是实时成交。
 
 | 模式 | 行情 | 委托 |
 | --- | --- | --- |
@@ -48,41 +62,73 @@ PYTHONPATH=src python -m galaxy_cqt
 | 模拟 | 同上 | 本地撮合，写入本机文件 |
 | 实盘 | 公开行情仍是主网 | 未武装时直接拒绝；武装后经 CCXT 发送 |
 
-实盘密钥存在本机加密文件里（有系统钥匙串时用钥匙串）。设置里留空的字段不会覆盖已保存的密钥。也可以用环境变量，不写进仓库：
+实盘密钥存在本机加密文件里。系统有钥匙串时，主密钥放进钥匙串。设置里留空的字段不会覆盖已经保存的密钥。也可以用环境变量，不要写进仓库：
 
 ```text
-BINANCE_KEY  BINANCE_SECRET
-BYBIT_KEY    BYBIT_SECRET
-OKX_KEY      OKX_SECRET  OKX_PASSWORD
+BINANCE_API_KEY  BINANCE_API_SECRET
+BYBIT_API_KEY    BYBIT_API_SECRET
+OKX_API_KEY      OKX_API_SECRET  OKX_PASSPHRASE
 ```
 
 `.env.example` 里只有空占位。不要把填好的 `.env` 提交。
 
-武装只在本次运行有效。交易菜单「武装实盘」要求输入 `ARM`。每一笔实盘委托、全平和全部撤单都会再问一次。测试网同样要武装。勾选测试网只影响 REST，公共行情仍是主网，状态栏会写明。
+武装只在本次运行有效，关掉程序就解除。交易菜单「武装实盘」要求输入 `ARM`。每一笔实盘委托、全平和全部撤单都会再问一次。勾选测试网只影响 REST，公共行情仍是主网，状态栏会写明。
 
 ## 下单
 
-右侧委托票支持市价、限价、止损、止损限价，只减仓、只做 Maker、止盈止损、杠杆、全仓或逐仓。
+右侧委托票支持市价、限价、止损、止损限价，以及只减仓、只做 Maker、止盈止损、杠杆、全仓或逐仓。
 
-市价按对手价加滑点成交。限价挂在盘口上，最新价穿过才以 Maker 成交。只做 Maker 如果会立刻吃单，就拒绝。只减仓不能把仓位反向开出去。止损：买入在最新价大于等于触发价时触发，卖出在最新价小于等于触发价时触发。开仓成交后，止盈和止损会挂成只减仓条件单。
+市价按对手价加滑点成交。限价先挂着，最新价穿过才以 Maker 成交。只做 Maker 如果会立刻吃单，就拒绝。只减仓不能把仓位反向开出去。止损：买入在最新价大于等于触发价时触发，卖出在最新价小于等于触发价时触发。开仓成交后，止盈和止损会挂成只减仓条件单。
 
-下单前会检查最大杠杆、单品种名义、持仓品种数和当日亏损停机。触及日亏损后，只允许只减仓。一键全平先撤单，再市价只减仓。
+下单前会检查最大杠杆、单品种名义、持仓品种数和当日亏损停机。触及日亏损后，只允许只减仓。一键全平先撤单，再市价只减仓。净头寸是单向的，没有双向持仓。
 
-资金费按交易所给出的下次结算时间计提。第一次只记下时间，真正跨过那个时刻才从钱包扣或加。强平用维持保证金公式，不是交易所的完整阶梯。
+资金费按交易所给出的下次结算时间计提。第一次只记下时间，真正跨过那个时刻才从钱包扣或加。强平用单一维持保证金率，不是交易所的完整阶梯保证金。
+
+## 订单流
+
+图上的「足迹」「TPO」「热力图」，以及图右侧的量分布，只用本机收到的逐笔和盘口。程序不会用历史 K 线反推买卖拆分，所以刚连上时格子很少，挂得越久，栏和列才越多。
+
+足迹按当前 K 线周期分栏。格子够高时写出主动买 × 主动卖，绿色偏买，红色偏卖。
+
+![足迹：当前 15 分钟这一栏里的主动买和主动卖](docs/images/footprint.png)
+
+TPO 每 30 分钟一个字母，从 A 排到 Z，并标出 POC 和 70% 价值区。下面这张只有字母 A，因为截图时还在同一段 30 分钟里。
+
+![TPO：一段 30 分钟括号里的价格字母](docs/images/tpo.png)
+
+热力图大约两秒一列，颜色是当时的挂单量，只含公开盘口里看得到的档位，不是历史深度档案。
+
+![盘口热力图：两秒一列的挂单量](docs/images/heatmap.png)
+
+量分布画在图和盘口之间，买在右、卖在左，横线是 POC，浅底是 70% 价值区。
+
+底栏「订单流」用一个下拉切换清算热力图、时段成交量、GEX 和深度。
+
+时段成交额按香港时间。亚盘 08–16，欧盘 16–24，美盘 00–08。柱子按小时，绿是主动买的名义额，红是主动卖。
+
+![时段成交额：香港时间 17 点这一小时的主动买卖](docs/images/session.png)
+
+清算热力图来自交易所公开强平。卖出是多头被平，画成红；买入是空头被平，画成绿。只统计当前合约。这段截图里 OKX 没有推送 BTCUSDT 的强平，所以没有放一张空白图。有推送时，这一页会按价格和时间铺开。
+
+GEX 用 OKX 期权的 gamma 和持仓币数估算：gamma × 持仓币数 × 现货² × 1%。假设做市商是期权空头，所以看涨为负、看跌为正。这不是交易所公布的数字，也不是永续持仓。现货用盘面最新价。没有这条期权链时，页面写明原因。
+
+![GEX：OKX 期权链上、靠近现货的执行价](docs/images/gex.png)
+
+深度按距最新价 0.02%、0.05%、0.10%、0.20% 汇总买量和卖量，下面是累计深度。公开 400 档常常到不了最宽的那一档，两条数字一样时，说明更宽带已经到了可见盘口的边缘。
+
+![盘口深度：分档不平衡和累计买卖曲线](docs/images/depth.png)
 
 ## 回测
 
-底栏「回测」页可以选择内置样本、当前图表或在线下载。内置样本是 BTCUSDT 和 ETHUSDT 的 15 分钟与 1 小时，带资金费。
+底栏「回测」可以选择内置样本、当前图表或在线下载。内置样本是 BTCUSDT 和 ETHUSDT 的 15 分钟与 1 小时，带资金费。在线历史的翻页不如样本稳，对过结论时优先用内置样本。
 
 时序：信号在这根 K 线收盘时产生，下一根开盘才成交。同一根里先处理更近的止损，再看强平。样本最后一根按收盘价平仓，原因记为「样本结束」，这不是盘中信号。指标可以一次算完全部，但必须是因果的，不能用未来 K 线。
 
 结果里有权益、回撤、总收益、年化、最大回撤、夏普、胜率、盈亏比、手续费、资金费、滑点和强平次数，以及成交表。夏普用样本标准差，按加密货币一年 365 天换算。最近一次结果写在应用数据目录的 `backtests/last.json`。
 
-## 订单流
+下面是内置 BTCUSDT 1 小时样本上的 EMA 交叉。曲线和成交表是这次回测算出来的，不构成收益承诺。
 
-图上的「足迹」「TPO」「热力图」和右侧量分布，只用本机收到的逐笔和盘口，不回补更早的买卖拆分。足迹按当前周期分栏，格子够高时写出主动买 × 主动卖。TPO 每 30 分钟一个字母。热力图约两秒一列，颜色是挂单量。量分布标出 POC 和 70% 价值区。
-
-底栏「订单流」还有清算热力图、香港时间的时段成交额、盘口深度，以及 GEX。清算来自交易所公开强平：卖出是多头被平，买入是空头被平。GEX 用 OKX 期权的 gamma 和持仓币数估算，假设做市商是期权空头，不是交易所公布的数字，也不是永续持仓。
+![回测：EMA 交叉样本的权益、回撤和成交](docs/images/backtest.png)
 
 ## 策略
 
@@ -91,7 +137,7 @@ OKX_KEY      OKX_SECRET  OKX_PASSWORD
 - EMA 交叉（样本）
 - 资金费基差（样本）
 
-菜单「策略 → 编辑策略」可以查看样本，或把代码保存到应用数据目录的 `strategies/`。保存时会在本机执行这个文件来确认能加载。策略和普通 Python 一样有本机权限，只加载你自己写的文件。
+菜单「策略 → 编辑策略」可以查看样本，或把代码保存到应用数据目录的 `strategies/`。保存时会在本机执行这个文件来确认能加载。策略和普通 Python 一样有本机权限，只加载你自己写的文件。界面不会自动把策略接到模拟盘或实盘上，要在回测页选中它再运行。
 
 最小骨架：
 
@@ -122,17 +168,37 @@ class MyStrategy(IStrategy):
         return df
 ```
 
-改完后在回测页选中它再运行。界面不会把样本策略说成有优势。
+## 菜单和快捷键
+
+| 菜单 | 作用 |
+| --- | --- |
+| 文件 → 设置 | 交易所、杠杆、手续费、滑点、风控、密钥 |
+| 文件 → 重置演示账户 | 清空内存里的演示账户 |
+| 交易 → 演示 / 模拟 / 实盘 | 切换撮合方式 |
+| 交易 → 武装实盘 | 输入 `ARM` 后，本次运行可以发实盘单 |
+| 交易 → 一键全平 / 全部撤单 | 先确认，再撤单或市价只减仓 |
+| 视图 → 交易所 | Binance、Bybit、OKX |
+| 视图 → 图表 | TradingView 或内置 K 线 |
+| 视图 → 持仓线 | 在图上画开仓价 |
+| 策略 → 编辑策略 / 重新加载 | 写策略文件，或重新扫描 |
+| 帮助 → 快捷键 / 关于 | 键位和产品名称 |
+
+| 快捷键 | 作用 |
+| --- | --- |
+| Ctrl+1 … Ctrl+8 | 持仓、当前委托、条件单、成交、历史、回测、订单流、日志 |
+| Ctrl+Shift+F | 一键全平 |
+| Ctrl+Shift+L | 设置 |
+| Esc | 关闭当前对话框 |
+
+帮助菜单里的快捷键说明和这张表一致。
 
 ## 模块
 
-- `core` 数据模型、保证金、风控、配置、密钥
+- `core` 数据模型、保证金、风控、配置、密钥、订单流计算
 - `exchanges` 代码表、CCXT REST、公开 WebSocket、模拟撮合、实盘通道
 - `backtest` 回测引擎、指标、内置样本
 - `strategies` 策略接口和加载
 - `ui` 界面。界面不直接碰 websocket
-
-行情线程：`GALAXY_CQT_FEED=native`（默认）、`pro`（ccxt.pro）、`auto`（原生失败后再试 pro）。
 
 ## 测试
 
@@ -140,7 +206,7 @@ class MyStrategy(IStrategy):
 PYTHONPATH=src python -m pytest tests -q
 ```
 
-覆盖回测没有前视、手续费、资金费和强平记账，以及委托状态、只减仓、日亏损停机和未武装实盘不会发单。
+覆盖回测没有前视、手续费、资金费和强平记账，委托状态、只减仓、日亏损停机，未武装实盘不会发单，以及足迹、价值区、TPO、时段和 GEX 的符号。
 
 ## Windows 打包
 
@@ -150,21 +216,13 @@ PYTHONPATH=src python -m pytest tests -q
 pyinstaller packaging/galaxy-cqt.spec
 ```
 
-生成 `dist/GalaxyCQT/GalaxyCQT.exe`。规格文件会收进 `galaxy_cqt` 的字体、样本和图表脚本，并声明 CCXT 与 Qt WebEngine。没有在 Linux 上交叉编译 Windows 可执行文件。
-
-## 界面
-
-画布 `#0A0C0F`，面板 `#111418`，强调色 `#D4A017`。涨 `#3DDC97`，跌 `#F0616D`。文字是 IBM Plex Sans，价格和数量是 IBM Plex Mono。
-
-顶栏是最新价、标记价、指数价、资金费和倒计时。左边自选，中间 K 线，旁边量分布、盘口和逐笔，右边委托和账户，底栏是持仓、委托、条件单、成交、历史、回测、订单流和日志。状态栏有连接、交易所、香港时间，以及演示 / 模拟 / 实盘。
-
-快捷键：`Ctrl+1` 到 `Ctrl+8` 切底栏，`Ctrl+Shift+F` 全平，`Ctrl+Shift+L` 打开设置。
-
-K 线默认用 TradingView Lightweight Charts 4.2.1（Apache-2.0），嵌在页面里。WebEngine 不可用时改用内置 Qt 绘图，菜单「视图 → 图表」可以手动切换。IBM Plex 字体按 SIL Open Font License 随程序分发。
+生成 `dist/GalaxyCQT/GalaxyCQT.exe`。规格文件会收进 `galaxy_cqt` 的字体、样本和图表脚本，并声明 CCXT 与 Qt WebEngine。这里没有交叉编译出 Windows 可执行文件。
 
 ## English
 
-Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures (Binance USDT-M, Bybit linear, OKX SWAP). Demo and paper trading fill locally with public market data and need no API keys. Live trading stays disarmed until you type `ARM`, and each live order asks again. Sample strategies are examples, not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading stays disarmed until you type `ARM`, and each live order asks again. Sample strategies explain the interface. They are not an edge.
+
+![GalaxyCQT Terminal desk on OKX public data, with a local demo fill](docs/images/desk.png)
 
 ```bash
 python -m venv .venv
@@ -173,4 +231,6 @@ pip install -e ".[dev]"
 galaxy-cqt
 ```
 
-Backtests fill on the next bar's open. There is no look-ahead. On Windows, `pyinstaller packaging/galaxy-cqt.spec` builds `dist/GalaxyCQT/GalaxyCQT.exe`.
+The chart toolbar switches among candles, footprint, TPO, and a book heatmap. The strip beside the chart is the volume profile. The blotter tab 订单流 holds liquidation prints, Hong Kong session volume, an OKX options GEX estimate under a dealer-short assumption, and order-book depth. Footprints and profiles use only prints this process has received. Backtests fill on the next bar's open. There is no look-ahead.
+
+On Windows, `pyinstaller packaging/galaxy-cqt.spec` builds `dist/GalaxyCQT/GalaxyCQT.exe`. The rest of this file is the full guide in Chinese.
