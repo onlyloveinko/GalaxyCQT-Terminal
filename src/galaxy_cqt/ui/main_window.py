@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QDockWidget, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget, QVBoxLayout, QWidget
 
 from galaxy_cqt.core.models import OrderRequest, now_ms
 from galaxy_cqt.exchanges.paper import PaperBroker
@@ -38,6 +38,8 @@ class MainWindow(QMainWindow):
         self._snap = None
         self._conn_text = "连接中"
         self._freeze_chart = False
+        self._status_note = ""
+        self._status_until = 0
         self.setWindowTitle("GalaxyCQT Terminal")
         self.resize(1440, 900)
         self._build_chrome()
@@ -79,7 +81,7 @@ class MainWindow(QMainWindow):
         center.addWidget(self.chart)
         center.addWidget(self.orderflow)
         center.addWidget(book_tape)
-        center.setSizes([640, 520, 260])
+        center.setSizes([860, 280, 260])
         self.inner = QMainWindow()
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setDockNestingEnabled(True)
@@ -115,14 +117,6 @@ class MainWindow(QMainWindow):
         self._flow_timer.setInterval(400)
         self._flow_timer.timeout.connect(self._refresh_flow)
         self._flow_timer.start()
-
-    def _dock(self, title: str, widget: QWidget, area, name: str) -> QDockWidget:
-        dock = QDockWidget(title, self.inner)
-        dock.setObjectName(name)
-        dock.setWidget(widget)
-        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-        self.inner.addDockWidget(area, dock)
-        return dock
 
     def _build_docks(self) -> None:
         self.docks = DockRegistry(self.inner)
@@ -168,7 +162,7 @@ class MainWindow(QMainWindow):
         arm = QAction("允许发单", self)
         arm.triggered.connect(self._arm)
         disarm = QAction("停止发单", self)
-        disarm.triggered.connect(lambda: self.session.arm_live(False) or self._chrome())
+        disarm.triggered.connect(self._disarm)
         flat = QAction("一键全平", self)
         flat.setShortcut(QKeySequence("Ctrl+Shift+F"))
         flat.triggered.connect(lambda: self._flatten(None))
@@ -212,6 +206,11 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, pid=panel_id: self.docks.set_visible(pid, checked))
             panels.addAction(action)
             self._panel_actions[panel_id] = action
+        self.flow_action = QAction("订单流", self)
+        self.flow_action.setCheckable(True)
+        self.flow_action.setChecked(True)
+        self.flow_action.triggered.connect(self._toggle_flow)
+        panels.addAction(self.flow_action)
         command = QAction("命令", self)
         command.setShortcut(QKeySequence("Ctrl+K"))
         command.triggered.connect(self._palette)
@@ -245,6 +244,7 @@ class MainWindow(QMainWindow):
         s.ticker.connect(self._on_ticker)
         s.book.connect(self._on_book)
         s.tape.connect(self.tape.set_trades)
+        self.chart.view_changed.connect(self._on_chart_view)
         s.candles_reset.connect(self._on_candles_reset)
         s.candle_tick.connect(self._on_candle_tick)
         s.account.connect(self._on_account)
@@ -287,16 +287,13 @@ class MainWindow(QMainWindow):
 
     def _restore(self) -> None:
         cfg = self.session.cfg
-        if not cfg.geometry and not cfg.window_state:
-            self.inner.resizeDocks([self.watch_dock], [230], Qt.Orientation.Horizontal)
-            self.inner.resizeDocks([self.ticket_dock], [320], Qt.Orientation.Horizontal)
-            self.inner.resizeDocks([self.blotter_dock], [250], Qt.Orientation.Vertical)
-            self.inner.resizeDocks([self.ticket_dock, self.account_dock], [460, 200], Qt.Orientation.Vertical)
-            return
         if cfg.geometry:
             self.restoreGeometry(QByteArray.fromHex(cfg.geometry.encode("ascii")))
-        if cfg.window_state:
-            self.inner.restoreState(QByteArray.fromHex(cfg.window_state.encode("ascii")))
+            return
+        self.inner.resizeDocks([self.watch_dock], [230], Qt.Orientation.Horizontal)
+        self.inner.resizeDocks([self.ticket_dock], [320], Qt.Orientation.Horizontal)
+        self.inner.resizeDocks([self.blotter_dock], [250], Qt.Orientation.Vertical)
+        self.inner.resizeDocks([self.ticket_dock, self.account_dock], [460, 200], Qt.Orientation.Vertical)
 
     def _sync_checks(self) -> None:
         mode = self._mode_actions.get(self.session.mode)
@@ -334,8 +331,7 @@ class MainWindow(QMainWindow):
         self.commands.add("trade.flat", "一键全平", lambda: self._flatten(None))
         self.commands.add("trade.cancel", "全部撤单", self._cancel_all)
         self.header.set_symbols([display_symbol(symbol) for symbol in cfg.watchlist])
-        if not cfg.window_state:
-            self._apply_workspace(cfg.workspace_id if cfg.workspace_id in self.workspace_book.items else "market", persist=False)
+        self._apply_workspace(cfg.workspace_id if cfg.workspace_id in self.workspace_book.items else "market", persist=False)
         self._sync_context()
 
     def _fill_workspace_picker(self) -> None:
@@ -345,6 +341,9 @@ class MainWindow(QMainWindow):
         self.nav.set_items([(item.id, item.name) for item in self.workspace_book.ordered()], current)
 
     def _apply_workspace(self, workspace_id: str, persist: bool = True) -> None:
+        previous = self.session.cfg.workspace_id
+        if previous != workspace_id and previous in self.workspace_book.items:
+            self._remember_workspace(previous)
         item = self.workspace_book.get(workspace_id)
         if item.state:
             try:
@@ -354,6 +353,7 @@ class MainWindow(QMainWindow):
         else:
             self.docks.apply_visibility(item.panels)
         self.chart.set_view(item.chart_view)
+        self._show_flow_rail(bool(item.panels.get("flow")) and item.chart_view != "footprint")
         if item.id == "quant":
             self.bottom.setCurrentWidget(self.backtest)
         elif item.id == "orderflow":
@@ -372,12 +372,40 @@ class MainWindow(QMainWindow):
         if persist:
             self.session.cfg.save()
 
+    def _remember_workspace(self, workspace_id: str) -> None:
+        panels = self.docks.visibility()
+        panels["flow"] = self.orderflow.isVisible()
+        state = bytes(self.inner.saveState().toHex()).decode("ascii")
+        self.workspace_book.save_layout(workspace_id, panels, state, self.chart.view())
+        self.session.cfg.workspaces = self.workspace_book.export()
+
+    def _show_flow_rail(self, on: bool) -> None:
+        self.orderflow.setVisible(on)
+        if hasattr(self, "flow_action"):
+            blocked = self.flow_action.blockSignals(True)
+            self.flow_action.setChecked(on)
+            self.flow_action.blockSignals(blocked)
+
+    def _toggle_flow(self, on: bool) -> None:
+        if on and self.chart.view() == "footprint":
+            self.chart.set_view("kline")
+        self._show_flow_rail(on)
+        item = self.workspace_book.get(self.session.cfg.workspace_id)
+        item.panels["flow"] = on
+
+    def _on_chart_view(self, mode: str) -> None:
+        if mode == "footprint":
+            self._show_flow_rail(False)
+            return
+        item = self.workspace_book.get(self.session.cfg.workspace_id)
+        self._show_flow_rail(bool(item.panels.get("flow")))
+
     def _save_workspace(self) -> None:
         workspace_id = self.session.cfg.workspace_id
-        state = bytes(self.inner.saveState().toHex()).decode("ascii")
-        self.workspace_book.save_layout(workspace_id, self.docks.visibility(), state, self.chart._view)
-        self.session.cfg.workspaces = self.workspace_book.export()
+        self._remember_workspace(workspace_id)
         self.session.cfg.save()
+        name = self.workspace_book.get(workspace_id).name
+        self._flash(f"已保存「{name}」")
 
     def _rename_workspace(self) -> None:
         item = self.workspace_book.get(self.session.cfg.workspace_id)
@@ -395,6 +423,7 @@ class MainWindow(QMainWindow):
             return
         self.session.cfg.workspaces = self.workspace_book.export()
         self._apply_workspace(item.id)
+        self._flash(f"已恢复「{item.name}」预设")
 
     def _show_panel(self, panel_id: str) -> None:
         self.docks.set_visible(panel_id, True)
@@ -487,7 +516,18 @@ class MainWindow(QMainWindow):
             age_ms=age,
         )
         self.status_strip.apply(status)
+        if self._status_note and now_ms() < self._status_until:
+            self.status_strip.connection.setText(self._status_note)
         self.clock.setText(clock_text() + " HKT")
+
+    def _flash(self, text: str) -> None:
+        self._status_note = text
+        self._status_until = now_ms() + 2000
+        self._refresh_status()
+
+    def _disarm(self) -> None:
+        self.session.arm_live(False)
+        self._chrome()
 
     def _refresh_flow(self) -> None:
         snap = self.session.flow_snapshot()
@@ -670,16 +710,29 @@ class MainWindow(QMainWindow):
     def _settings(self) -> None:
         old_mode = self.session.mode
         old_venue = self.session.cfg.venue
+        old_sandbox = self.session.cfg.sandbox
         dialog = SettingsDialog(self.session.cfg, self)
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
-        if self.session.cfg.venue != old_venue:
-            self.session.set_venue(self.session.cfg.venue)
-        want = self.session.cfg.mode
-        if want == "live" and old_mode == "live":
-            self.session.mode = "demo"
-        if want != old_mode or (want == "live" and old_mode == "live"):
+        cfg = self.session.cfg
+        venue_changed = cfg.venue != old_venue
+        sandbox_changed = cfg.sandbox != old_sandbox
+        keys_changed = bool(dialog.key.text().strip() and dialog.secret.text().strip())
+        want = cfg.mode
+        if want == "live" and old_mode != "live":
+            if not confirm(self, "切换实盘", "实盘默认不能发单。允许之后才会发单。公共行情仍是主网。"):
+                cfg.mode = old_mode
+                cfg.save()
+                self._sync_checks()
+                return
+            self.session.set_mode("live")
+        elif want != old_mode:
             self.session.set_mode(want)
+        if venue_changed:
+            self.session.set_venue(cfg.venue)
+        if old_mode == "live" and want == "live" and (venue_changed or sandbox_changed or keys_changed):
+            self.session.reconnect_live()
+            self.session.log.emit("info", "实盘通道已按新设置重连")
         if dialog.arm:
             self.session.arm_live(True)
         self.session.apply_runtime()
@@ -758,12 +811,13 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._flow_timer.stop()
         self.flow_board.stop()
-        job = self.backtest._job
+        job = self.backtest.running_job()
         if job is not None and job.isRunning():
             job.wait(8000)
         cfg = self.session.cfg
+        self._remember_workspace(cfg.workspace_id)
         cfg.geometry = bytes(self.saveGeometry().toHex()).decode("ascii")
-        cfg.window_state = bytes(self.inner.saveState().toHex()).decode("ascii")
+        cfg.window_state = ""
         cfg.chart_engine = self.chart.engine()
         cfg.show_ema = self.chart.ema_btn.isChecked()
         cfg.show_vwap = self.chart.vwap_btn.isChecked()

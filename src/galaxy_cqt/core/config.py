@@ -7,7 +7,7 @@ from pathlib import Path
 from galaxy_cqt.core.risk import RiskLimits
 from galaxy_cqt.paths import app_data_dir
 from galaxy_cqt.shell.links import GROUPS
-from galaxy_cqt.shell.workspace import clean_saved
+from galaxy_cqt.shell.workspace import clean_saved, migrate_window_state
 from galaxy_cqt.ui.drawings import clean_book
 
 DEFAULT_WATCHLIST = [
@@ -90,6 +90,14 @@ class AppConfig:
         data["workspaces"] = clean_saved(data.get("workspaces"))
         if not isinstance(data.get("workspace_id"), str) or not data["workspace_id"].strip():
             data["workspace_id"] = "market"
+        workspace_id, workspaces, window_state = migrate_window_state(
+            data["workspace_id"],
+            data["workspaces"],
+            data.get("window_state") if isinstance(data.get("window_state"), str) else "",
+        )
+        data["workspace_id"] = workspace_id
+        data["workspaces"] = workspaces
+        data["window_state"] = window_state
         if data.get("link_group") not in GROUPS:
             data["link_group"] = "A"
         return cls(**data)

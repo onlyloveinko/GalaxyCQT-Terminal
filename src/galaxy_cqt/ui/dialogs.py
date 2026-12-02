@@ -25,6 +25,7 @@ from galaxy_cqt.core.secrets import SecretStore
 from galaxy_cqt.exchanges.symbols import VENUES
 from galaxy_cqt.paths import user_strategy_dir
 from galaxy_cqt.strategies.loader import TEMPLATE, _classes_in, discover, load_user_module
+from galaxy_cqt import __version__
 from galaxy_cqt.ui.theme import mono
 
 
@@ -260,6 +261,7 @@ class AboutDialog(QDialog):
         title.setFont(mono(16, medium=True))
         layout.addWidget(title)
         text = QLabel(
+            f"版本 {__version__}\n"
             "Galaxy CryptoQuantandTrading Terminal · USDT 本位永续合约交易台\n\n"
             "演示和模拟在本地撮合，不向交易所发单。\n"
             "实盘必须先允许发单，才会经 CCXT 发送。\n"
@@ -279,7 +281,7 @@ class ShortcutDialog(QDialog):
         self.setWindowTitle("快捷键")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
-            "Ctrl+1…4  底栏页签（持仓、委托、成交、历史）\n"
+            "Ctrl+1…4  底栏页签（持仓、当前委托、条件单、成交）\n"
             "Ctrl+Shift+F  一键全平\n"
             "Ctrl+K  命令面板\n"
             "Ctrl+Shift+L  设置\n"

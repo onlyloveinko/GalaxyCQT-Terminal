@@ -446,14 +446,7 @@ class OrderTicket(QWidget):
         self.qty_edit.textEdited.connect(self._qty_touched)
         self.unit = QLabel("BTC")
         grid.addWidget(self.qty_edit, 2, 1)
-        grid.addWidget(self.unit, 2, 2)
-        self.risk = QDoubleSpinBox()
-        self.risk.setRange(0, 5)
-        self.risk.setDecimals(2)
-        self.risk.setSingleStep(0.1)
-        self.risk.setSuffix("%")
-        self.risk.valueChanged.connect(lambda _v: self._preview())
-        grid.addWidget(self.risk, 2, 3)
+        grid.addWidget(self.unit, 2, 2, 1, 2)
         grid.addWidget(QLabel("止损"), 3, 0)
         self.sl = QLineEdit()
         self.sl.setFont(mono(12))
@@ -558,10 +551,6 @@ class OrderTicket(QWidget):
 
     def _qty_touched(self, _text: str) -> None:
         self._qty_edited = True
-        if self.risk.value() > 0:
-            self.risk.blockSignals(True)
-            self.risk.setValue(0)
-            self.risk.blockSignals(False)
 
     def fill_limit(self, price: float) -> None:
         self.kind.setCurrentText("限价")

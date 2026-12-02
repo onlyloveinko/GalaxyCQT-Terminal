@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
-PANEL_IDS = ("watch", "ticket", "account", "blotter", "context")
+PANEL_IDS = ("watch", "ticket", "account", "blotter", "context", "flow")
 CHART_VIEWS = ("kline", "footprint", "tpo", "heat")
 
 
@@ -29,11 +29,11 @@ def _panels(**visible: bool) -> dict[str, bool]:
 
 def preset_workspaces() -> list[Workspace]:
     return [
-        Workspace("market", "看盘", _panels(watch=True, ticket=True, account=True, blotter=True, context=True), "kline"),
-        Workspace("orderflow", "足迹", _panels(watch=True, ticket=False, account=False, blotter=True, context=False), "footprint"),
-        Workspace("scalping", "短线", _panels(watch=False, ticket=True, account=False, blotter=False, context=False), "kline"),
-        Workspace("quant", "回测", _panels(watch=False, ticket=False, account=False, blotter=True, context=False), "kline"),
-        Workspace("portfolio", "账户", _panels(watch=True, ticket=False, account=True, blotter=True, context=False), "kline"),
+        Workspace("market", "看盘", _panels(watch=True, ticket=True, account=True, blotter=True, context=True, flow=True), "kline"),
+        Workspace("orderflow", "足迹", _panels(watch=True, ticket=False, account=False, blotter=True, context=False, flow=False), "footprint"),
+        Workspace("scalping", "短线", _panels(watch=False, ticket=True, account=False, blotter=False, context=False, flow=False), "kline"),
+        Workspace("quant", "回测", _panels(watch=False, ticket=False, account=False, blotter=True, context=False, flow=False), "kline"),
+        Workspace("portfolio", "账户", _panels(watch=True, ticket=False, account=True, blotter=True, context=False, flow=False), "kline"),
     ]
 
 

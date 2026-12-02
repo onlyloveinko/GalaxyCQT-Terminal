@@ -9,7 +9,7 @@ from galaxy_cqt.shell.orders import blotter_index
 from galaxy_cqt.shell.search import parse_symbol, search_symbols, symbol_error
 from galaxy_cqt.shell.status import connection_line, describe_status, latency_label, quality_label
 from galaxy_cqt.shell.tokens import TOKENS
-from galaxy_cqt.shell.workspace import WorkspaceBook, preset_workspaces
+from galaxy_cqt.shell.workspace import WorkspaceBook, migrate_window_state, preset_workspaces
 
 
 def test_tokens_match_the_v2_palette():
@@ -32,6 +32,10 @@ def test_workspace_presets_cover_the_five_desks():
     assert names == ["看盘", "足迹", "短线", "回测", "账户"]
     book = WorkspaceBook()
     assert book.get("orderflow").chart_view == "footprint"
+    assert book.get("orderflow").panels["flow"] is False
+    assert book.get("market").panels["flow"] is True
+    assert book.get("scalping").panels["flow"] is False
+    assert book.get("quant").panels["flow"] is False
     assert book.get("scalping").panels["ticket"] is True
     assert book.get("scalping").panels["account"] is False
 
@@ -50,6 +54,28 @@ def test_workspace_save_rename_and_reset():
     assert reset.name == "看盘"
     assert reset.state == ""
     assert reset.panels["watch"] is True
+
+
+def test_migrate_window_state_moves_global_docks_then_clears_them():
+    workspace_id, saved, window_state = migrate_window_state("market", {}, "abc123")
+    assert workspace_id == "market"
+    assert window_state == ""
+    assert saved["market"]["state"] == "abc123"
+    again_id, again_saved, again_state = migrate_window_state("market", {"market": {"state": "kept"}}, "newer")
+    assert again_id == "market"
+    assert again_state == ""
+    assert again_saved["market"]["state"] == "kept"
+
+
+def test_load_folds_window_state_into_the_current_workspace(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = AppConfig()
+    cfg.workspace_id = "scalping"
+    cfg.window_state = "dock-hex"
+    cfg.save(path)
+    loaded = AppConfig.load(path)
+    assert loaded.window_state == ""
+    assert loaded.workspaces["scalping"]["state"] == "dock-hex"
 
 
 def test_config_keeps_workspace_and_link_group(tmp_path):
@@ -97,7 +123,7 @@ def test_symbol_search_and_parse():
 def test_command_filter_prefers_a_prefix():
     registry = CommandRegistry()
     registry.add("mode.demo", "切换到演示", lambda: None)
-    registry.add("workspace.market", "工作区：Market Overview", lambda: None)
+    registry.add("workspace.market", "工作区：看盘", lambda: None)
     found = filter_commands(registry.all(), "工作区")
     assert [item.id for item in found] == ["workspace.market"]
     assert isinstance(found[0], Command)

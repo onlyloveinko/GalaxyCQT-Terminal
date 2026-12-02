@@ -763,6 +763,7 @@ def _group_label(text: str) -> QLabel:
 
 class ChartPanel(QWidget):
     timeframe_changed = Signal(str)
+    view_changed = Signal(str)
     hline_clicked = Signal(float)
     drawings_changed = Signal(list)
     crosshair_moved = Signal(int, float)
@@ -950,6 +951,7 @@ class ChartPanel(QWidget):
         self._view = mode
         for key, button in self._view_buttons.items():
             button.setChecked(key == mode)
+        self.view_changed.emit(mode)
         if mode == "kline":
             self.stack.setCurrentWidget(self.web if self._engine == "web" and self.web is not None else self.pane)
             return

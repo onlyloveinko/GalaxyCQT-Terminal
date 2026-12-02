@@ -14,7 +14,7 @@ V2 的界面框架、工作区和联动说明在 [docs/v2/architecture.md](docs/
 
 ## 盘面
 
-窗口最上面是品种搜索和联动组，下面一行是工作区。行情条是最新价、24 小时涨跌、标记价、指数价、资金费和距下次结算的倒计时。左边是自选，中间是图，图右侧是量分布，再往右是盘口和逐笔，最右是委托票和账户。底栏是持仓、当前委托、条件单、成交、历史、回测、订单流和日志。状态栏用文字写连接、来源、延迟、质量、权益、模式和香港时间。
+窗口从上到下是顶栏、工作区、行情条、盘面和状态栏。顶栏是品种搜索。工作区是看盘、足迹、短线、回测、账户，每一套记住自己的面板。行情条是最新价、24 小时涨跌、标记价、指数价、资金费和距下次结算的倒计时。看盘时中间是 K 线，右侧是多列足迹，再往右是盘口和逐笔，最右是委托票和账户。足迹工作区把中间的图换成足迹，不再在右侧重复画一遍。短线和回测把右侧足迹栏收起。底栏是持仓、当前委托、条件单、成交、历史和日志。状态栏写连接、来源、行情年龄、质量、权益、模式和香港时间。
 
 图上的周期是 1 分钟、5 分钟、15 分钟、1 小时、4 小时、1 日。可以叠 EMA 和 VWAP。左上角跟着十字线显示开高低收、涨跌和成交量，时间轴是香港时间。K 线默认用 TradingView Lightweight Charts 4.2.1（Apache-2.0）。WebEngine 起不来时改用内置 Qt 绘图，菜单「视图 → 图表」可以手动切换，画线两边都在。
 
@@ -192,7 +192,7 @@ class MyStrategy(IStrategy):
 | 快捷键 | 作用 |
 | --- | --- |
 | Ctrl+K | 命令面板：工作区、模式、面板 |
-| Ctrl+1 … Ctrl+4 | 持仓、委托、成交、历史 |
+| Ctrl+1 … Ctrl+4 | 持仓、当前委托、条件单、成交 |
 | Esc | 画线时回到十字线；对话框里则关闭 |
 | Delete | 点在 K 线上时，删除选中的画线 |
 | Ctrl+Shift+F | 一键全平 |
@@ -228,7 +228,7 @@ pyinstaller packaging/galaxy-cqt.spec
 
 ## English
 
-Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading stays disarmed until you type `ARM`, and each live order asks again. Sample strategies explain the interface. They are not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
 
 ![GalaxyCQT Terminal desk on OKX public data, with a local demo fill](docs/images/desk.png)
 

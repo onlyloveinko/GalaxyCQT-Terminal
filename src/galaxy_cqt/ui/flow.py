@@ -392,7 +392,7 @@ class OrderFlowRail(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.snap: dict | None = None
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(200)
 
     def set_snapshot(self, snap: dict) -> None:
         self.snap = snap
