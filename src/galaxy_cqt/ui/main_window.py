@@ -165,9 +165,9 @@ class MainWindow(QMainWindow):
             trade.addAction(action)
             self._mode_actions[mode] = action
         trade.addSeparator()
-        arm = QAction("武装实盘", self)
+        arm = QAction("允许发单", self)
         arm.triggered.connect(self._arm)
-        disarm = QAction("解除武装", self)
+        disarm = QAction("停止发单", self)
         disarm.triggered.connect(lambda: self.session.arm_live(False) or self._chrome())
         flat = QAction("一键全平", self)
         flat.setShortcut(QKeySequence("Ctrl+Shift+F"))
@@ -586,7 +586,7 @@ class MainWindow(QMainWindow):
             return
         if self.session.mode == "live":
             if not self.session.live_armed():
-                self.ticket.set_error("实盘未武装。交易菜单里输入 ARM 之后才会发单。")
+                self.ticket.set_error("实盘还不能发单。交易菜单里输入 ARM 之后才会发单。")
                 return
             side = "买入" if req.side == "buy" else "卖出"
             text = f"{side} {req.type} {display_symbol(req.symbol)}  数量 {req.qty:g}\n这笔委托会发到交易所。"
@@ -643,7 +643,7 @@ class MainWindow(QMainWindow):
         if mode == self.session.mode:
             self._sync_checks()
             return
-        if mode == "live" and not confirm(self, "切换实盘", "实盘默认未武装。武装前不会发单。公共行情仍是主网。"):
+        if mode == "live" and not confirm(self, "切换实盘", "实盘默认不能发单。允许之后才会发单。公共行情仍是主网。"):
             self._sync_checks()
             return
         self.session.set_mode(mode)
@@ -651,7 +651,7 @@ class MainWindow(QMainWindow):
 
     def _arm(self) -> None:
         if self.session.mode != "live":
-            if not confirm(self, "切换实盘", "武装前要先进入实盘。公共行情仍是主网，委托在武装后才发送。"):
+            if not confirm(self, "切换实盘", "发单前要先进入实盘。公共行情仍是主网，允许之后委托才会发送。"):
                 return
             self.session.set_mode("live")
         dialog = ArmDialog(self)

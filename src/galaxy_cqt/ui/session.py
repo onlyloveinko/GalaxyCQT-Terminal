@@ -375,7 +375,7 @@ class Session(QObject):
         self._push_account()
         self.log.emit("info", f"切换到{self.mode_label()}")
         if mode == "live" and not self.secrets.resolve(self.cfg.venue):
-            self.log.emit("warning", "实盘没有密钥。可在设置里保存，或使用环境变量。未武装前不会发单。")
+            self.log.emit("warning", "实盘没有密钥。可在设置里保存，或使用环境变量。允许发单前不会发单。")
 
     def _seed_quotes_into_broker(self) -> None:
         if not isinstance(self.broker, PaperBroker):
@@ -456,7 +456,7 @@ class Session(QObject):
     def arm_live(self, armed: bool) -> None:
         if isinstance(self.broker, LiveBroker):
             self.broker.set_armed(armed)
-            self.log.emit("warning" if armed else "info", "实盘已武装" if armed else "实盘已解除武装")
+            self.log.emit("warning" if armed else "info", "本次运行已允许发单" if armed else "已停止发单")
 
     def live_armed(self) -> bool:
         return isinstance(self.broker, LiveBroker) and self.broker.armed
@@ -551,7 +551,7 @@ class Session(QObject):
 
     def _mode_label(self) -> str:
         if self.mode == "live":
-            armed = "已武装" if self.live_armed() else "未武装"
+            armed = "可发单" if self.live_armed() else "不可发单"
             sand = "·测试网" if self.cfg.sandbox else ""
             return f"实盘{sand}·{armed}"
         return "演示" if self.mode == "demo" else "模拟"

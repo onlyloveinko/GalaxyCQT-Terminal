@@ -40,9 +40,9 @@ def confirm(parent, title: str, text: str) -> bool:
 class ArmDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("武装实盘")
+        self.setWindowTitle("允许发单")
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("此后委托会发到交易所，可能造成资金损失。输入 ARM 确认。测试网同样要武装。"))
+        layout.addWidget(QLabel("此后委托会发到交易所，可能造成资金损失。输入 ARM 确认。测试网同样要先允许。"))
         self.edit = QLineEdit()
         self.edit.setPlaceholderText("ARM")
         self.edit.setFont(mono(13))
@@ -117,7 +117,7 @@ class SettingsDialog(QDialog):
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)
         self.password = QLineEdit(stored.get("password", ""))
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.arm_box = QCheckBox("武装实盘（不保存，下次启动仍是关闭）")
+        self.arm_box = QCheckBox("允许发单（不保存，下次启动仍是关闭）")
         form.addRow("交易所", self.venue)
         form.addRow("模式", self.mode)
         form.addRow("", self.sandbox)
@@ -262,7 +262,7 @@ class AboutDialog(QDialog):
         text = QLabel(
             "Galaxy CryptoQuantandTrading Terminal · USDT 本位永续合约交易台\n\n"
             "演示和模拟在本地撮合，不向交易所发单。\n"
-            "实盘必须武装后才经 CCXT 发送。\n"
+            "实盘必须先允许发单，才会经 CCXT 发送。\n"
             "样本策略不构成收益承诺。"
         )
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

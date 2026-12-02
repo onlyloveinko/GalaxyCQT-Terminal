@@ -168,7 +168,7 @@ class LiveBroker:
             margin_mode=req.margin_mode,
         )
         if not self.armed:
-            order.reason = "实盘未武装，委托未发送"
+            order.reason = "实盘还不能发单，委托未发送"
             self.last_error = order.reason
             return order
         mark = self.marks.get(req.symbol) or req.price or req.stop_price or 0.0
@@ -241,12 +241,12 @@ class LiveBroker:
 
     def cancel(self, order_id: str, symbol: str) -> None:
         if not self.armed:
-            raise RuntimeError("实盘未武装，撤单未发送")
+            raise RuntimeError("实盘还不能发单，撤单未发送")
         self.rest.cancel_order(order_id, symbol)
 
     def cancel_all(self, symbol: str | None = None) -> int:
         if not self.armed:
-            raise RuntimeError("实盘未武装，撤单未发送")
+            raise RuntimeError("实盘还不能发单，撤单未发送")
         count = 0
         for order in list(self.orders):
             if symbol and order.symbol != symbol:
@@ -257,7 +257,7 @@ class LiveBroker:
 
     def flatten(self, symbol: str | None = None) -> None:
         if not self.armed:
-            raise RuntimeError("实盘未武装，平仓未发送")
+            raise RuntimeError("实盘还不能发单，平仓未发送")
         self.cancel_all(symbol)
         for pos in list(self.positions):
             if symbol and pos["symbol"] != symbol:

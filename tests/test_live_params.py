@@ -41,4 +41,4 @@ def test_unarmed_live_order_is_not_a_network_call(monkeypatch):
     broker = LiveBroker(Boom(), RiskLimits(), armed=False)
     order = broker.place(OrderRequest("BTC/USDT:USDT", "buy", "market", 0.01, leverage=3))
     assert order.status == "rejected"
-    assert "未武装" in order.reason
+    assert "还不能发单" in order.reason
