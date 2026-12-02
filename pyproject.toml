@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wuyin-desk"
+version = "1.0.0"
+description = "无垠 Desk — USDT 本位永续合约交易台"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6>=6.6",
+  "ccxt>=4.4",
+  "pandas>=2.2",
+  "numpy>=1.26",
+  "websockets>=12",
+  "cryptography>=42",
+  "platformdirs>=4",
+  "aiohttp>=3.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+wuyin-desk = "wuyin_desk.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wuyin_desk = ["resources/**/*", "ui/assets/**/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

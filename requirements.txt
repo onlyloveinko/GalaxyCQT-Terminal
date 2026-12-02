@@ -1,0 +1,9 @@
+PySide6>=6.6
+ccxt>=4.4
+pandas>=2.2
+numpy>=1.26
+websockets>=12
+cryptography>=42
+platformdirs>=4
+aiohttp>=3.9
+pytest>=8
