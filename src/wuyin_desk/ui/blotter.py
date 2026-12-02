@@ -60,13 +60,19 @@ class Blotter(QTabWidget):
         self.addTab(self.fills, "成交")
         self.addTab(self.history, "历史")
         self.addTab(self._placeholder(), "回测")
+        self.addTab(self._placeholder(), "订单流")
         self.addTab(self.logs, "日志")
         self._order_ids: list[tuple[str, str]] = []
         self._pos_symbols: list[str] = []
         self.backtest_index = 5
+        self.flow_index = 6
 
     def _placeholder(self) -> QWidget:
         return QWidget()
+
+    def set_flow(self, widget: QWidget) -> None:
+        self.removeTab(self.flow_index)
+        self.insertTab(self.flow_index, widget, "订单流")
 
     def set_backtest(self, widget: QWidget) -> None:
         scroll = QScrollArea()

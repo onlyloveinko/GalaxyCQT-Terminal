@@ -16,6 +16,7 @@ from wuyin_desk.ui.backtest_panel import BacktestPanel
 from wuyin_desk.ui.blotter import Blotter
 from wuyin_desk.ui.chart import ChartPanel
 from wuyin_desk.ui.dialogs import AboutDialog, ArmDialog, SettingsDialog, ShortcutDialog, StrategyEditor, confirm
+from wuyin_desk.ui.flow import FlowBoard, ProfileStrip
 from wuyin_desk.ui.formatters import clock_text
 from wuyin_desk.ui.panels import AccountPanel, BookLadder, OrderTicket, TickerBar, TradesTape, Watchlist
 from wuyin_desk.ui.session import Session
@@ -53,15 +54,19 @@ class MainWindow(QMainWindow):
         self.account = AccountPanel()
         self.blotter = Blotter()
         self.backtest = BacktestPanel(self.session)
+        self.flow_board = FlowBoard()
+        self.profile = ProfileStrip()
         self.blotter.set_backtest(self.backtest)
+        self.blotter.set_flow(self.flow_board)
         center = QSplitter(Qt.Orientation.Horizontal)
         book_tape = QSplitter(Qt.Orientation.Vertical)
         book_tape.addWidget(self.book)
         book_tape.addWidget(self.tape)
         book_tape.setSizes([340, 180])
         center.addWidget(self.chart)
+        center.addWidget(self.profile)
         center.addWidget(book_tape)
-        center.setSizes([980, 280])
+        center.setSizes([820, 160, 280])
         self.inner = QMainWindow()
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setDockNestingEnabled(True)
@@ -89,6 +94,10 @@ class MainWindow(QMainWindow):
         self._clock_timer.timeout.connect(self._tick_clock)
         self._clock_timer.start()
         self._tick_clock()
+        self._flow_timer = QTimer(self)
+        self._flow_timer.setInterval(400)
+        self._flow_timer.timeout.connect(self._refresh_flow)
+        self._flow_timer.start()
 
     def _dock(self, title: str, widget: QWidget, area, name: str) -> QDockWidget:
         dock = QDockWidget(title, self.inner)
@@ -190,7 +199,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(keys)
         help_menu.addAction(about)
 
-        for i in range(7):
+        for i in range(8):
             action = QAction(self)
             action.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
             action.triggered.connect(lambda _checked=False, index=i: self.blotter.setCurrentIndex(index))
@@ -273,6 +282,12 @@ class MainWindow(QMainWindow):
 
     def _tick_clock(self) -> None:
         self.clock.setText(clock_text() + " HKT")
+
+    def _refresh_flow(self) -> None:
+        snap = self.session.flow_snapshot()
+        self.chart.set_flow(snap)
+        self.profile.set_snapshot(snap)
+        self.flow_board.set_snapshot(snap)
 
     def _on_connection(self, text: str) -> None:
         base = text.split(" · ")[0]
@@ -517,6 +532,8 @@ class MainWindow(QMainWindow):
         pix.save(str(path))
 
     def closeEvent(self, event) -> None:
+        self._flow_timer.stop()
+        self.flow_board.stop()
         job = self.backtest._job
         if job is not None and job.isRunning():
             job.wait(8000)

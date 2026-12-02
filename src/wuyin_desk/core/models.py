@@ -68,6 +68,17 @@ class TradePrint:
 
 
 @dataclass
+class LiqPrint:
+    """公开强平成交。side 是强平单方向：sell 为多头被平，buy 为空头被平。"""
+
+    symbol: str
+    ts: int
+    price: float
+    size: float
+    side: str
+
+
+@dataclass
 class OrderRequest:
     symbol: str
     side: str  # buy / sell

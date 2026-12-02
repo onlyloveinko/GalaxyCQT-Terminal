@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import threading
+from collections import deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -11,7 +12,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from wuyin_desk.backtest.data import bundled_sample
 from wuyin_desk.core.config import AppConfig
-from wuyin_desk.core.models import Book, Candle, OrderRequest, Ticker, TradePrint, now_ms
+from wuyin_desk.core.models import Book, Candle, LiqPrint, OrderRequest, Ticker, TradePrint, now_ms
 from wuyin_desk.core.risk import RiskLimits
 from wuyin_desk.core.secrets import SecretStore
 from wuyin_desk.exchanges.ccxt_rest import CcxtRest
@@ -130,6 +131,10 @@ class Session(QObject):
         self.cache: dict[tuple[str, str], list[Candle]] = {}
         self.lines: dict[str, list[float]] = {}
         self.tape_rows = []
+        self.flow_trades: deque = deque(maxlen=12000)
+        self.flow_books: deque = deque(maxlen=180)
+        self.flow_liqs: deque = deque(maxlen=2000)
+        self._book_sample_ms = 0
         self._book = None
         self._log_cursor = 0
         self._token = 0
@@ -360,6 +365,10 @@ class Session(QObject):
         if symbol not in self.cfg.watchlist:
             self.cfg.watchlist.append(symbol)
         self.tape_rows.clear()
+        self.flow_trades.clear()
+        self.flow_books.clear()
+        self.flow_liqs.clear()
+        self._book_sample_ms = 0
         self._book = None
         self._emit_chart()
         self._load_history()
@@ -474,6 +483,18 @@ class Session(QObject):
     def chart_candles(self) -> list[Candle]:
         return list(self.cache.get((self.symbol, self.timeframe), []))
 
+    def flow_snapshot(self) -> dict:
+        quote = self.quotes_map.get(self.symbol)
+        return {
+            "trades": list(self.flow_trades),
+            "books": list(self.flow_books),
+            "liqs": list(self.flow_liqs),
+            "timeframe": self.timeframe,
+            "symbol": self.symbol,
+            "last": quote.last if quote else 0.0,
+            "book": self._book,
+        }
+
     def apply_runtime(self) -> None:
         if isinstance(self.broker, PaperBroker):
             self._retarget_fees(self.broker)
@@ -561,12 +582,20 @@ class Session(QObject):
             self._book = payload
             if isinstance(self.broker, PaperBroker):
                 self.broker.on_book(payload)
+            if payload.ts - self._book_sample_ms >= 2000:
+                self._book_sample_ms = payload.ts or now_ms()
+                self.flow_books.append(payload)
             self._dirty = True
             return
         if kind == "trade" and payload.symbol == self.symbol:
             self.tape_rows.append(payload)
+            self.flow_trades.append(payload)
             if len(self.tape_rows) > 80:
                 del self.tape_rows[:40]
+            self._dirty = True
+            return
+        if kind == "liq" and isinstance(payload, LiqPrint) and payload.symbol == self.symbol:
+            self.flow_liqs.append(payload)
             self._dirty = True
             return
         if kind == "candle":
@@ -677,6 +706,10 @@ class Session(QObject):
                 side="buy" if shock >= 0 else "sell",
             )
         )
+        self.flow_trades.append(self.tape_rows[-1])
+        if self._book.ts - self._book_sample_ms >= 2000:
+            self._book_sample_ms = self._book.ts
+            self.flow_books.append(self._book)
         quote.last = price
         quote.mark = price
         quote.index = price

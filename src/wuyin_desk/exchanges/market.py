@@ -12,7 +12,7 @@ import os
 import threading
 from typing import Callable
 
-from wuyin_desk.core.models import Book, Candle, Ticker, TradePrint, now_ms
+from wuyin_desk.core.models import Book, Candle, LiqPrint, Ticker, TradePrint, now_ms
 from wuyin_desk.exchanges.symbols import (
     OKX_CONTRACT,
     TIMEFRAMES,
@@ -54,6 +54,7 @@ class MarketFeed:
         self._cfg: dict = {}
         self._tickers: dict[str, Ticker] = {}
         self._books: dict[str, dict] = {}
+        self._book_emit_ms: dict[str, int] = {}
         self._seen = False
 
     def start(self, venue: str, symbols: list[str], active: str, timeframe: str, contract_sizes: dict[str, float] | None = None) -> None:
@@ -62,6 +63,7 @@ class MarketFeed:
         self._seen = False
         self._tickers = {}
         self._books = {}
+        self._book_emit_ms = {}
         self.contract_sizes = dict(contract_sizes or {})
         if timeframe not in TIMEFRAMES:
             timeframe = "15m"
@@ -173,6 +175,7 @@ class MarketFeed:
         active_raw = binance_stream_symbol(active)
         streams.append(f"{active_raw}@depth20@100ms")
         streams.append(f"{active_raw}@aggTrade")
+        streams.append(f"{active_raw}@forceOrder")
         streams.append(f"{active_raw}@kline_{tf}")
         url = "wss://fstream.binance.com/stream?streams=" + "/".join(dict.fromkeys(streams))
         async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_size=2**22) as ws:
@@ -204,6 +207,20 @@ class MarketFeed:
                     bids = [(_num(p), _num(q)) for p, q in data.get("b") or [] if _num(q) > 0]
                     asks = [(_num(p), _num(q)) for p, q in data.get("a") or [] if _num(q) > 0]
                     self._emit("book", Book(symbol=symbol, bids=bids[:20], asks=asks[:20], ts=now_ms()))
+                elif event == "forceOrder":
+                    order = data.get("o") or {}
+                    symbol = from_binance(order.get("s") or active_raw.upper())
+                    side = "sell" if str(order.get("S")).upper() == "SELL" else "buy"
+                    self._emit(
+                        "liq",
+                        LiqPrint(
+                            symbol=symbol,
+                            ts=int(_num(order.get("T"))),
+                            price=_num(order.get("ap") or order.get("p")),
+                            size=_num(order.get("q")),
+                            side=side,
+                        ),
+                    )
                 elif event == "aggTrade":
                     symbol = from_binance(data["s"])
                     price = _num(data.get("p"))
@@ -236,7 +253,12 @@ class MarketFeed:
         interval = _BYBIT_TF[self._cfg["timeframe"]]
         args = [f"tickers.{bybit_symbol(s)}" for s in symbols]
         active_raw = bybit_symbol(active)
-        args += [f"orderbook.50.{active_raw}", f"publicTrade.{active_raw}", f"kline.{interval}.{active_raw}"]
+        args += [
+            f"orderbook.50.{active_raw}",
+            f"publicTrade.{active_raw}",
+            f"allLiquidation.{active_raw}",
+            f"kline.{interval}.{active_raw}",
+        ]
         url = "wss://stream.bybit.com/v5/public/linear"
 
         async with websockets.connect(url, ping_interval=None, max_size=2**22) as ws:
@@ -305,6 +327,20 @@ class MarketFeed:
                         bids = sorted(state["bids"].items(), key=lambda x: -x[0])[:20]
                         asks = sorted(state["asks"].items(), key=lambda x: x[0])[:20]
                         self._emit("book", Book(symbol=symbol, bids=bids, asks=asks, ts=now_ms()))
+                    elif topic.startswith("allLiquidation.") and isinstance(data, list):
+                        for row in data[-8:]:
+                            symbol = from_bybit(row.get("s") or active_raw)
+                            side = "buy" if str(row.get("S")).lower() == "buy" else "sell"
+                            self._emit(
+                                "liq",
+                                LiqPrint(
+                                    symbol=symbol,
+                                    ts=int(_num(row.get("T"))),
+                                    price=_num(row.get("p")),
+                                    size=_num(row.get("v")),
+                                    side=side,
+                                ),
+                            )
                     elif topic.startswith("publicTrade.") and isinstance(data, list):
                         for row in data[-8:]:
                             symbol = from_bybit(row.get("s") or active_raw)
@@ -341,8 +377,9 @@ class MarketFeed:
             public_args.append({"channel": "funding-rate", "instId": inst})
             public_args.append({"channel": "index-tickers", "instId": okx_index(symbol)})
         inst = okx_swap(active)
-        public_args.append({"channel": "books5", "instId": inst})
+        public_args.append({"channel": "books", "instId": inst})
         public_args.append({"channel": "trades", "instId": inst})
+        public_args.append({"channel": "liquidation-orders", "instType": "SWAP"})
         business_args = [{"channel": channel, "instId": inst}]
         await asyncio.gather(
             self._okx_socket("wss://ws.okx.com/ws/v5/public", public_args),
@@ -404,12 +441,46 @@ class MarketFeed:
                         row = rows[0]
                         nxt = int(_num(row.get("nextFundingTime") or row.get("fundingTime")))
                         self._touch(from_okx(inst_id), funding_rate=_num(row.get("fundingRate")), next_funding_ts=nxt)
-                    elif ch == "books5":
+                    elif ch == "books":
                         symbol = from_okx(inst_id)
                         row = rows[0]
-                        bids = [(_num(level[0]), self._size(symbol, _num(level[1]))) for level in row.get("bids") or []]
-                        asks = [(_num(level[0]), self._size(symbol, _num(level[1]))) for level in row.get("asks") or []]
-                        self._emit("book", Book(symbol=symbol, bids=bids, asks=asks, ts=now_ms()))
+                        state = self._books.setdefault(symbol, {"bids": {}, "asks": {}})
+                        if msg.get("action") == "snapshot":
+                            state["bids"] = {}
+                            state["asks"] = {}
+                        for level in row.get("bids") or []:
+                            price, size = _num(level[0]), self._size(symbol, _num(level[1]))
+                            if size <= 0:
+                                state["bids"].pop(price, None)
+                            else:
+                                state["bids"][price] = size
+                        for level in row.get("asks") or []:
+                            price, size = _num(level[0]), self._size(symbol, _num(level[1]))
+                            if size <= 0:
+                                state["asks"].pop(price, None)
+                            else:
+                                state["asks"][price] = size
+                        bids = sorted(state["bids"].items(), key=lambda item: -item[0])[:400]
+                        asks = sorted(state["asks"].items(), key=lambda item: item[0])[:400]
+                        ts = int(_num(row.get("ts"))) or now_ms()
+                        if msg.get("action") == "snapshot" or ts - self._book_emit_ms.get(symbol, 0) >= 150:
+                            self._book_emit_ms[symbol] = ts
+                            self._emit("book", Book(symbol=symbol, bids=bids, asks=asks, ts=ts))
+                    elif ch == "liquidation-orders":
+                        for row in rows:
+                            symbol = from_okx(row.get("instId") or inst_id)
+                            for detail in row.get("details") or []:
+                                side = "buy" if str(detail.get("side")).lower() == "buy" else "sell"
+                                self._emit(
+                                    "liq",
+                                    LiqPrint(
+                                        symbol=symbol,
+                                        ts=int(_num(detail.get("ts"))),
+                                        price=_num(detail.get("bkPx")),
+                                        size=self._size(symbol, _num(detail.get("sz"))),
+                                        side=side,
+                                    ),
+                                )
                     elif ch == "trades":
                         symbol = from_okx(inst_id)
                         for row in rows[-8:]:

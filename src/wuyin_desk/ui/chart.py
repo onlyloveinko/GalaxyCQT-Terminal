@@ -10,11 +10,12 @@ from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from wuyin_desk.core.models import Candle
 from wuyin_desk.exchanges.symbols import TIMEFRAMES, display_symbol
 from wuyin_desk.paths import asset_dir, font_dir
+from wuyin_desk.ui.flow import FlowChart
 from wuyin_desk.ui.formatters import px
 from wuyin_desk.ui.theme import mono
 
@@ -449,6 +450,7 @@ class ChartPanel(QWidget):
         self._symbol = "BTC/USDT:USDT"
         self._tf = "15m"
         self._armed = False
+        self._view = "kline"
         self._show_ema = True
         self._show_vwap = True
         self._candles: list[Candle] = []
@@ -469,6 +471,19 @@ class ChartPanel(QWidget):
             button.setCheckable(True)
             button.clicked.connect(lambda _=False, value=tf: self.timeframe_changed.emit(value))
             self._tf_buttons[tf] = button
+            bar.addWidget(button)
+        bar.addSpacing(8)
+        self._view_buttons: dict[str, QPushButton] = {}
+        views = QButtonGroup(self)
+        views.setExclusive(True)
+        for key, text in (("kline", "K线"), ("footprint", "足迹"), ("tpo", "TPO"), ("heat", "热力图")):
+            button = QPushButton(text)
+            button.setObjectName("flat")
+            button.setCheckable(True)
+            button.setChecked(key == "kline")
+            button.clicked.connect(lambda _checked=False, value=key: self._set_view(value))
+            views.addButton(button)
+            self._view_buttons[key] = button
             bar.addWidget(button)
         bar.addSpacing(8)
         self.ema_btn = QPushButton("EMA")
@@ -499,6 +514,8 @@ class ChartPanel(QWidget):
         self.pane.clicked.connect(self.hline_clicked)
         self.web: WebChart | None = None
         self.stack.addWidget(self.pane)
+        self.flow = FlowChart()
+        self.stack.addWidget(self.flow)
         root.addWidget(self.stack, 1)
         self._engine = "qt"
         try:
@@ -518,6 +535,8 @@ class ChartPanel(QWidget):
         else:
             self._engine = "qt"
             self.stack.setCurrentWidget(self.pane)
+        if self._view != "kline":
+            self.stack.setCurrentWidget(self.flow)
         self._push_all()
 
     def engine(self) -> str:
@@ -535,6 +554,19 @@ class ChartPanel(QWidget):
         self._tf = tf
         for key, button in self._tf_buttons.items():
             button.setChecked(key == tf)
+
+    def set_flow(self, snap: dict) -> None:
+        self.flow.set_snapshot(snap)
+
+    def _set_view(self, mode: str) -> None:
+        self._view = mode
+        for key, button in self._view_buttons.items():
+            button.setChecked(key == mode)
+        if mode == "kline":
+            self.stack.setCurrentWidget(self.web if self._engine == "web" and self.web is not None else self.pane)
+            return
+        self.flow.set_mode(mode)
+        self.stack.setCurrentWidget(self.flow)
 
     def set_candles(self, candles: list[Candle], overlays: dict) -> None:
         self._candles = list(candles)
