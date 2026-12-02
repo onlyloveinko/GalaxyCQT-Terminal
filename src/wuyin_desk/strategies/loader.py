@@ -69,7 +69,10 @@ def discover(extra_dir: Path | None = None) -> list[type[IStrategy]]:
     for path in sorted(directory.glob("*.py")):
         if path.name.startswith("_"):
             continue
-        module = load_user_module(path)
+        try:
+            module = load_user_module(path)
+        except Exception:
+            continue
         found.extend(_classes_in(module))
     return found
 

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
+import html
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
 from wuyin_desk.exchanges.symbols import display_symbol
 from wuyin_desk.ui.formatters import date_text, pnl_color, px, qty, usd
@@ -26,14 +29,11 @@ class _Page(QWidget):
 
 
 class Blotter(QTabWidget):
-    cancel_order = __import__("PySide6.QtCore", fromlist=["Signal"]).Signal(str, str)
-    close_symbol = __import__("PySide6.QtCore", fromlist=["Signal"]).Signal(str)
+    cancel_order = Signal(str, str)
+    close_symbol = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from PySide6.QtCore import Signal
-
-        # rebind properly
         self.positions = _Page(["合约", "方向", "数量", "开仓价", "标记", "强平价", "未实现", "收益率", "保证金", "杠杆", "模式"])
         self.orders = _Page(["时间", "合约", "方向", "类型", "价格", "数量", "已成", "只减仓", "状态"])
         self.conditional = _Page(["时间", "合约", "方向", "类型", "触发价", "数量", "只减仓", "状态"])
@@ -69,12 +69,16 @@ class Blotter(QTabWidget):
         return QWidget()
 
     def set_backtest(self, widget: QWidget) -> None:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(widget)
         self.removeTab(self.backtest_index)
-        self.insertTab(self.backtest_index, widget, "回测")
+        self.insertTab(self.backtest_index, scroll, "回测")
 
     def append_log(self, level: str, message: str) -> None:
         color = "#F0616D" if level == "warning" else "#C5CAD3"
-        self.logs.appendHtml(f"<span style='color:{color}'>{message}</span>")
+        self.logs.appendHtml(f"<span style='color:{color}'>{html.escape(message)}</span>")
 
     def set_account(self, snap) -> None:
         rows = snap.positions

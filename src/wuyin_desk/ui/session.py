@@ -11,14 +11,14 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from wuyin_desk.backtest.data import bundled_sample
 from wuyin_desk.core.config import AppConfig
-from wuyin_desk.core.models import Candle, OrderRequest, Ticker
+from wuyin_desk.core.models import Book, Candle, OrderRequest, Ticker, TradePrint, now_ms
 from wuyin_desk.core.risk import RiskLimits
 from wuyin_desk.core.secrets import SecretStore
 from wuyin_desk.exchanges.ccxt_rest import CcxtRest
 from wuyin_desk.exchanges.live import LiveBroker
 from wuyin_desk.exchanges.market import MarketFeed
 from wuyin_desk.exchanges.paper import PaperBroker
-from wuyin_desk.exchanges.symbols import VENUES, base_asset, unified
+from wuyin_desk.exchanges.symbols import TF_MS, VENUES, base_asset, unified
 from wuyin_desk.paths import app_data_dir
 
 _HK = ZoneInfo("Asia/Hong_Kong")
@@ -137,10 +137,18 @@ class Session(QObject):
         self._tried: list[str] = []
         self._history: _Job | None = None
         self._markets: _Markets | None = None
+        self._inflight: list[QThread] = []
         self._lock = threading.Lock()
         self.demo: PaperBroker | None = None
         self.paper: PaperBroker | None = None
         self.live: LiveBroker | None = None
+        self.replay_timer = QTimer(self)
+        self.replay_timer.setInterval(250)
+        self.replay_timer.timeout.connect(self._replay_tick)
+        self._rng = random.Random(7)
+        self.live_timer = QTimer(self)
+        self.live_timer.setInterval(2000)
+        self.live_timer.timeout.connect(self._refresh_live)
         self.broker = self._activate(self.mode)
         self.bridge = FeedBridge()
         self.feed = MarketFeed(self.bridge.handle)
@@ -150,13 +158,6 @@ class Session(QObject):
         self._flush.timeout.connect(self._flush_ui)
         self._flush.start()
         self._dirty = False
-        self.replay_timer = QTimer(self)
-        self.replay_timer.setInterval(250)
-        self.replay_timer.timeout.connect(self._replay_tick)
-        self._rng = random.Random(7)
-        self.live_timer = QTimer(self)
-        self.live_timer.setInterval(2000)
-        self.live_timer.timeout.connect(self._refresh_live)
         self._seed_cache()
         self._emit_chart()
         self._push_account()
@@ -240,21 +241,55 @@ class Session(QObject):
             for quote in self.quotes_map.values():
                 self.broker.on_ticker(quote)
 
+    def publish(self) -> None:
+        """把已经有的缓存推给界面。构造函数里的首次推送发生在信号连接之前。"""
+        self._emit_chart()
+        self.quotes.emit(dict(self.quotes_map))
+        quote = self.quotes_map.get(self.symbol)
+        if quote:
+            self.ticker.emit(quote)
+        if self._book is not None:
+            self.book.emit(self._book)
+        if self.tape_rows:
+            self.tape.emit(list(self.tape_rows[-40:]))
+        self._push_account()
+
     def start(self) -> None:
         self._tried = []
         self.user_locked = False
         self._connect(self.cfg.venue)
         self._load_history()
-        self._load_markets()
         self.log.emit("info", f"无垠 Desk 启动 · {VENUES[self.cfg.venue]['label']} · {self._mode_label()}")
 
     def shutdown(self) -> None:
+        self._gen += 1
+        self.replay_timer.stop()
+        self.live_timer.stop()
+        self._flush.stop()
         self.feed.stop()
+        for job in list(self._inflight):
+            if job.isRunning():
+                job.wait(400)
+            if job.isRunning():
+                job.terminate()
+                job.wait(400)
+        self._inflight.clear()
         if isinstance(self.broker, PaperBroker) and self.mode == "paper":
             self.broker.save()
         self.cfg.symbol = self.symbol
         self.cfg.timeframe = self.timeframe
         self.cfg.save()
+
+    def _keep(self, job: QThread) -> None:
+        job.setParent(self)
+        self._inflight.append(job)
+
+        def _done(j=job) -> None:
+            if j in self._inflight:
+                self._inflight.remove(j)
+
+        job.finished.connect(_done)
+        job.start()
 
     def _connect(self, venue: str) -> None:
         self._gen += 1
@@ -324,13 +359,13 @@ class Session(QObject):
         self.cfg.symbol = symbol
         if symbol not in self.cfg.watchlist:
             self.cfg.watchlist.append(symbol)
+        self.tape_rows.clear()
+        self._book = None
         self._emit_chart()
         self._load_history()
         symbols = list(dict.fromkeys(self.cfg.watchlist + [self.symbol]))
         self.feed.start(self.cfg.venue, symbols, self.symbol, self.timeframe, self.feed.contract_sizes)
-        self._gen += 1
-        self.connected = False
-        self.connection.emit("连接中")
+        self._arm_watch()
 
     def set_timeframe(self, tf: str) -> None:
         self.timeframe = tf
@@ -339,6 +374,14 @@ class Session(QObject):
         self._load_history()
         symbols = list(dict.fromkeys(self.cfg.watchlist + [self.symbol]))
         self.feed.start(self.cfg.venue, symbols, self.symbol, self.timeframe, self.feed.contract_sizes)
+        self._arm_watch()
+
+    def _arm_watch(self) -> None:
+        self._gen += 1
+        gen = self._gen
+        self.connected = False
+        self.connection.emit("连接中")
+        QTimer.singleShot(5000, lambda g=gen: self._consider_failover(g))
 
     def add_watch(self, symbol: str) -> None:
         if symbol not in self.cfg.watchlist:
@@ -450,7 +493,7 @@ class Session(QObject):
         job = _Job(token, self.cfg.venue, self.symbol, self.timeframe, self.cfg.sandbox)
         job.done.connect(self._history_done)
         self._history = job
-        job.start()
+        self._keep(job)
 
     def _history_done(self, token: int, candles: object, error: str) -> None:
         if token != self._token:
@@ -470,7 +513,7 @@ class Session(QObject):
         job = _Markets(self.cfg.venue, symbols, self.cfg.sandbox)
         job.done.connect(self._markets_done)
         self._markets = job
-        job.start()
+        self._keep(job)
 
     def _markets_done(self, sizes: object) -> None:
         if isinstance(sizes, dict) and sizes:
@@ -502,7 +545,8 @@ class Session(QObject):
             self.quotes_map[payload.symbol] = payload
             if payload.symbol == self.symbol and payload.last:
                 rows = self.cache.get((self.symbol, self.timeframe))
-                if rows:
+                tf_ms = TF_MS.get(self.timeframe, 900_000)
+                if rows and now_ms() - rows[-1].ts < tf_ms * 1.5:
                     last = rows[-1]
                     last.high = max(last.high, payload.last)
                     last.low = min(last.low, payload.last)
@@ -618,6 +662,21 @@ class Session(QObject):
         )
         candles[-1] = updated
         quote = self.quotes_map.get(self.symbol) or Ticker(symbol=self.symbol)
+        self._book = Book(
+            symbol=self.symbol,
+            bids=[(price * (1 - 0.00008 * i), round(0.4 + i * 0.07, 4)) for i in range(1, 13)],
+            asks=[(price * (1 + 0.00008 * i), round(0.35 + i * 0.06, 4)) for i in range(1, 13)],
+            ts=int(datetime.now().timestamp() * 1000),
+        )
+        self.tape_rows.append(
+            TradePrint(
+                symbol=self.symbol,
+                ts=self._book.ts,
+                price=price,
+                size=round(abs(shock) * 80 + 0.01, 4),
+                side="buy" if shock >= 0 else "sell",
+            )
+        )
         quote.last = price
         quote.mark = price
         quote.index = price

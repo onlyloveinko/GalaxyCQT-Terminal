@@ -47,6 +47,17 @@ def _table(headers: list[str]) -> QTableWidget:
     return table
 
 
+def _book_qty(value: float) -> str:
+    av = abs(value)
+    if av >= 1000:
+        return f"{value:,.1f}"
+    if av >= 10:
+        return f"{value:,.2f}"
+    if av >= 1:
+        return f"{value:,.3f}"
+    return f"{value:.4f}"
+
+
 def _cell(table: QTableWidget, row: int, col: int, text: str, color: str | None = None, right: bool = False) -> None:
     item = table.item(row, col)
     if item is None:
@@ -146,6 +157,12 @@ class Watchlist(QWidget):
         add.addWidget(button)
         layout.addLayout(add)
         self.table = _table(["合约", "最新", "涨跌%", "Funding"])
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellDoubleClicked.connect(self._activate)
         layout.addWidget(self.table, 1)
 
@@ -212,14 +229,19 @@ class BookLadder(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#111418"))
         painter.setFont(mono(12))
-        width = self.width()
+        width = max(self.width(), 1)
         row_h = 18
+        price_w = int(width * 0.42)
+        qty_w = int(width * 0.26)
+        cum_w = width - price_w - qty_w
+        header = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         painter.setPen(QColor("#8B939F"))
-        painter.drawText(8, 14, "价格")
-        painter.drawText(width // 2, 14, "数量")
-        painter.drawText(width - 72, 14, "累计")
+        painter.drawText(4, 0, price_w - 4, row_h, header, "价格")
+        painter.drawText(price_w, 0, qty_w - 4, row_h, right, "数量")
+        painter.drawText(price_w + qty_w, 0, cum_w - 6, row_h, right, "累计")
         asks = list(reversed(self.asks))
-        top = 20
+        top = row_h
         max_size = max([s for _, s in self.bids + self.asks] or [1])
         cum = 0.0
         ask_cums = []
@@ -227,34 +249,31 @@ class BookLadder(QWidget):
             cum += size
             ask_cums.append(cum)
         ask_cums = list(reversed(ask_cums))
-        for i, (price, size) in enumerate(asks):
-            y = top + i * row_h
-            bar = int(width * 0.42 * (size / max_size))
-            painter.fillRect(width - bar, y, bar, row_h - 1, QColor(240, 97, 109, 36))
-            painter.setPen(QColor("#F0616D"))
-            painter.drawText(8, y + 13, px(price))
+
+        def row(y, price, size, total, color, bar_color) -> None:
+            bar = int(width * 0.36 * (size / max_size))
+            painter.fillRect(width - bar, y, bar, row_h - 1, bar_color)
+            painter.setPen(QColor(color))
+            painter.drawText(4, y, price_w - 4, row_h, header, px(price))
             painter.setPen(QColor("#C5CAD3"))
-            painter.drawText(width // 2, y + 13, qty(size))
-            painter.drawText(width - 72, y + 13, qty(ask_cums[i] if i < len(ask_cums) else size))
+            painter.drawText(price_w, y, qty_w - 4, row_h, right, _book_qty(size))
+            painter.drawText(price_w + qty_w, y, cum_w - 6, row_h, right, _book_qty(total))
+
+        for i, (price, size) in enumerate(asks):
+            row(top + i * row_h, price, size, ask_cums[i] if i < len(ask_cums) else size, "#F0616D", QColor(240, 97, 109, 36))
         mid = top + len(asks) * row_h
         painter.fillRect(0, mid, width, row_h + 2, QColor("#161A20"))
         painter.setPen(QColor("#E6E8EB"))
-        painter.drawText(8, mid + 14, px(self.last) if self.last else "—")
-        painter.setPen(QColor("#8B939F"))
+        painter.drawText(4, mid, price_w - 4, row_h + 2, header, px(self.last) if self.last else "—")
         spread = (self.asks[0][0] - self.bids[0][0]) if self.asks and self.bids else 0
-        painter.drawText(width // 2, mid + 14, f"价差 {px(spread) if spread else '—'}")
+        painter.setPen(QColor("#8B939F"))
+        painter.drawText(price_w, mid, width - price_w - 6, row_h + 2, right, f"价差 {px(spread) if spread else '—'}")
         cum = 0.0
-        y0 = mid + row_h + 4
-        for i, (price, size) in enumerate(self.bids):
-            y = y0 + i * row_h
+        y0 = mid + row_h + 2
+        for price, size in self.bids:
             cum += size
-            bar = int(width * 0.42 * (size / max_size))
-            painter.fillRect(width - bar, y, bar, row_h - 1, QColor(61, 220, 151, 36))
-            painter.setPen(QColor("#3DDC97"))
-            painter.drawText(8, y + 13, px(price))
-            painter.setPen(QColor("#C5CAD3"))
-            painter.drawText(width // 2, y + 13, qty(size))
-            painter.drawText(width - 72, y + 13, qty(cum))
+            row(y0, price, size, cum, "#3DDC97", QColor(61, 220, 151, 36))
+            y0 += row_h
         if not self.asks and not self.bids:
             painter.setPen(QColor("#8B939F"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "等待盘口")
