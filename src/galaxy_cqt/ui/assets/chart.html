@@ -3,26 +3,26 @@
 <head>
 <meta charset="utf-8" />
 <style>
-  html, body { margin: 0; height: 100%; background: #0A0C0F; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #0B0F14; overflow: hidden; }
   #c { position: absolute; inset: 0; z-index: 1; }
   #draw { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
   #legend {
     position: absolute; z-index: 4; left: 12px; top: 8px;
     font-family: "IBM Plex Mono", ui-monospace, monospace;
-    font-size: 12px; line-height: 18px; color: #E6E8EB;
+    font-size: 12px; line-height: 18px; color: #E6EDF3;
     pointer-events: none; white-space: nowrap;
   }
   #label {
     position: absolute; z-index: 5; display: none;
-    background: #111418; color: #E6E8EB; border: 1px solid #D4A017;
+    background: #111821; color: #E6EDF3; border: 1px solid #4C9AFF;
     font-family: "IBM Plex Sans", sans-serif; font-size: 12px;
     padding: 2px 6px; width: 160px;
   }
-  .up { color: #3DDC97; }
-  .dn { color: #F0616D; }
-  .dim { color: #8B939F; }
-  .name { color: #E6E8EB; }
-  .amber { color: #D4A017; }
+  .up { color: #26C281; }
+  .dn { color: #F05B64; }
+  .dim { color: #91A0B2; }
+  .name { color: #E6EDF3; }
+  .amber { color: #4C9AFF; }
   #c a[href*="tradingview"], #tv-attr-logo { display: none !important; }
 </style>
 </head>
@@ -40,7 +40,7 @@
   const state = {
     lines: [], armed: false, bridge: null, bars: [], vol: new Map(),
     symbol: "", tf: "", interval: 900, tool: "cross", magnet: false,
-    color: "#D4A017", drawings: [], selected: "", draft: null, hover: null, drag: null
+    color: "#4C9AFF", drawings: [], selected: "", draft: null, hover: null, drag: null
   };
 
   function hk(sec, withDate) {
@@ -63,24 +63,24 @@
     const chart = LightweightCharts.createChart(document.getElementById("c"), {
       autoSize: true,
       layout: {
-        background: { color: "#0A0C0F" },
-        textColor: "#8B939F",
+        background: { color: "#0B0F14" },
+        textColor: "#91A0B2",
         fontFamily: "IBM Plex Mono, ui-monospace, monospace",
         fontSize: 11
       },
       grid: {
-        vertLines: { color: "#1A1F27" },
-        horzLines: { color: "#1A1F27" }
+        vertLines: { color: "#17212D" },
+        horzLines: { color: "#17212D" }
       },
       crosshair: {
         mode: LightweightCharts.CrosshairMode.Normal,
-        vertLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#241E12" },
-        horzLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#241E12" }
+        vertLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#1A2C44" },
+        horzLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#1A2C44" }
       },
-      rightPriceScale: { borderColor: "#2A2F38", minimumWidth: 72 },
+      rightPriceScale: { borderColor: "#263342", minimumWidth: 72 },
       localization: { locale: "zh-CN", timeFormatter: (time) => hk(asSec(time), true) + " HKT" },
       timeScale: {
-        borderColor: "#2A2F38",
+        borderColor: "#263342",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 8,
@@ -92,18 +92,18 @@
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }
     });
     const series = chart.addCandlestickSeries({
-      upColor: "#3DDC97", downColor: "#F0616D",
-      borderUpColor: "#3DDC97", borderDownColor: "#F0616D",
-      wickUpColor: "#3DDC97", wickDownColor: "#F0616D",
+      upColor: "#26C281", downColor: "#F05B64",
+      borderUpColor: "#26C281", borderDownColor: "#F05B64",
+      wickUpColor: "#26C281", wickDownColor: "#F05B64",
       priceLineVisible: true
     });
     const volume = chart.addHistogramSeries({
       priceScaleId: "vol", priceFormat: { type: "volume" },
       priceLineVisible: false, lastValueVisible: false
     });
-    const ema20 = chart.addLineSeries({ color: "#D4A017", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    const ema60 = chart.addLineSeries({ color: "#7E8C9A", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    const vwap = chart.addLineSeries({ color: "#C9842A", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const ema20 = chart.addLineSeries({ color: "#4C9AFF", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const ema60 = chart.addLineSeries({ color: "#6E7E90", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const vwap = chart.addLineSeries({ color: "#F0A34A", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, borderVisible: false });
     series.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.22 } });
     state.chart = chart;
@@ -331,8 +331,8 @@
     function stroke(item, selected) {
       const pts = item.points.map(xy);
       ctx.save();
-      ctx.strokeStyle = item.color || "#D4A017";
-      ctx.fillStyle = item.color || "#D4A017";
+      ctx.strokeStyle = item.color || "#4C9AFF";
+      ctx.fillStyle = item.color || "#4C9AFF";
       ctx.lineWidth = selected ? 1.6 : 1;
       ctx.font = "11px 'IBM Plex Mono', monospace";
       ctx.setLineDash(item.id ? [] : [4, 3]);
@@ -382,9 +382,9 @@
 
     function tag(x, y, text, color) {
       const width = ctx.measureText(text).width + 8;
-      ctx.fillStyle = "#111418";
+      ctx.fillStyle = "#111821";
       ctx.fillRect(x - width, y - 8, width, 14);
-      ctx.fillStyle = color || "#D4A017";
+      ctx.fillStyle = color || "#4C9AFF";
       ctx.fillText(text, x - width + 4, y + 3);
     }
 
@@ -409,7 +409,7 @@
         ctx.globalAlpha = ratio === 0.5 || ratio === 0.618 ? 1 : 0.85;
         line(0, y, plot, y);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = item.color || "#D4A017";
+        ctx.fillStyle = item.color || "#4C9AFF";
         ctx.fillText(ratio.toFixed(3), 8, y - 3);
       });
     }
@@ -421,7 +421,7 @@
       const text = (dp >= 0 ? "+" : "") + fmt(dp) + "  " + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%  " + bars + " 根";
       const x = Math.min(pts[0].x, pts[1].x) + 6;
       const y = Math.min(pts[0].y, pts[1].y) + 14;
-      ctx.fillStyle = "#E6E8EB";
+      ctx.fillStyle = "#E6EDF3";
       ctx.fillText(text, x, y);
     }
 
@@ -545,7 +545,7 @@
         if (data.length) {
           const last = data[data.length - 1];
           legend(last);
-          series.applyOptions({ priceLineColor: last.close >= last.open ? "#3DDC97" : "#F0616D" });
+          series.applyOptions({ priceLineColor: last.close >= last.open ? "#26C281" : "#F05B64" });
         }
         paint();
       },
@@ -555,7 +555,7 @@
         if (idx >= 0) state.bars[idx] = row;
         else state.bars.push(row);
         legend(row);
-        series.applyOptions({ priceLineColor: row.close >= row.open ? "#3DDC97" : "#F0616D" });
+        series.applyOptions({ priceLineColor: row.close >= row.open ? "#26C281" : "#F05B64" });
         paint();
       },
       setVolume(rows) {
@@ -571,7 +571,7 @@
         state.lines.forEach((line) => { try { series.removePriceLine(line); } catch (e) {} });
         state.lines = (lines || []).filter((line) => line && line.price > 0).map((line) => series.createPriceLine({
           price: line.price,
-          color: line.color || "#8B939F",
+          color: line.color || "#91A0B2",
           lineWidth: 1,
           lineStyle: LightweightCharts.LineStyle.Dashed,
           axisLabelVisible: true,
@@ -582,7 +582,7 @@
       setMeta(symbol, tf) { state.symbol = symbol || ""; state.tf = tf || ""; legend(state.bars.length ? state.bars[state.bars.length - 1] : null); },
       setTool(name) { setTool(name || "cross", true); },
       setMagnet(on) { state.magnet = !!on; },
-      setColor(color) { state.color = color || "#D4A017"; },
+      setColor(color) { state.color = color || "#4C9AFF"; },
       setDrawings(rows) {
         state.drawings = Array.isArray(rows) ? rows : [];
         paint();
@@ -609,7 +609,17 @@
         chart.applyOptions({ width: state.pixel.w, height: state.pixel.h });
         paint();
       },
-      fit() { chart.timeScale().fitContent(); paint(); }
+      fit() { chart.timeScale().fitContent(); paint(); },
+      showTime(sec) {
+        const data = state.bars || [];
+        if (!data.length || !chart) return;
+        let index = data.findIndex((bar) => bar.time >= sec);
+        if (index < 0) index = data.length - 1;
+        const from = Math.max(0, index - 80);
+        const to = Math.min(data.length - 1, index + 20);
+        chart.timeScale().setVisibleLogicalRange({ from: from, to: to });
+        paint();
+      }
     };
     applyTool();
     if (bridge && bridge.onReady) bridge.onReady();

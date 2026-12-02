@@ -187,12 +187,12 @@ class StatusStrip(QWidget):
         layout.addStretch(1)
 
     def apply(self, status: DeskStatus) -> None:
-        self.connection.setText(f"连接 {status.connection}")
-        self.source.setText(f"来源 {status.source}")
-        self.latency.setText(status.latency)
-        self.quality.setText(f"质量 {status.quality}")
-        self.account.setText(status.account)
-        self.mode.setText(f"模式 {status.mode}")
+        self.connection.setText(status.connection)
+        self.source.setText(status.source)
+        self.latency.setText(status.latency.removeprefix("延迟 "))
+        self.quality.setText(status.quality)
+        self.account.setText(status.account.removeprefix("权益 "))
+        self.mode.setText(status.mode)
         tone = {
             "实时": TOKENS.positive,
             "样本": TOKENS.warning,

@@ -279,7 +279,7 @@ class ShortcutDialog(QDialog):
         self.setWindowTitle("快捷键")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
-            "Ctrl+1…8  底栏页签（持仓、委托、条件单、成交、历史、回测、订单流、日志）\n"
+            "Ctrl+1…4  底栏页签（持仓、委托、成交、历史）\n"
             "Ctrl+Shift+F  一键全平\n"
             "Ctrl+K  命令面板\n"
             "Ctrl+Shift+L  设置\n"

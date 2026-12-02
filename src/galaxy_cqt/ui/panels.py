@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from galaxy_cqt.core.models import OrderRequest
 from galaxy_cqt.exchanges.symbols import base_asset, display_symbol, parse_user_symbol
+from galaxy_cqt.core.margin import cross_liq, isolated_liq
 from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.ui.formatters import change_pct, countdown, funding, pnl_color, px, qty, ratio, usd
 from galaxy_cqt.ui.theme import mono
@@ -75,12 +78,16 @@ def _cell(table: QTableWidget, row: int, col: int, text: str, color: str | None 
 class TickerBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(34)
+        self.setFixedHeight(46)
         self._next = 0
         self._last = 0.0
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 0, 8, 0)
-        row.setSpacing(12)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 2, 8, 2)
+        root.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(12)
         self.symbol = QLabel("BTCUSDT")
         self.symbol.setFont(mono(14, medium=True))
         self.last = QLabel("—")
@@ -93,13 +100,16 @@ class TickerBar(QWidget):
         self.count = self._pair("倒计时")
         self.high = self._pair("24h H")
         self.low = self._pair("24h L")
-        row.addWidget(self.symbol)
-        row.addWidget(self.last)
-        row.addWidget(self.change)
+        top.addWidget(self.symbol)
+        top.addWidget(self.last)
+        top.addWidget(self.change)
+        top.addStretch(1)
         for label in (self.mark, self.index, self.fund, self.count, self.high, self.low):
-            row.addWidget(label[0])
-            row.addWidget(label[1])
-        row.addStretch(1)
+            bottom.addWidget(label[0])
+            bottom.addWidget(label[1])
+        bottom.addStretch(1)
+        root.addLayout(top)
+        root.addLayout(bottom)
         timer = QTimer(self)
         timer.setInterval(1000)
         timer.timeout.connect(self._tick)
@@ -213,12 +223,59 @@ class Watchlist(QWidget):
 
 
 class BookLadder(QWidget):
+    price_picked = Signal(float)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.bids: list[tuple[float, float]] = []
         self.asks: list[tuple[float, float]] = []
         self.last = 0.0
+        self.bucket = 1
+        self._hits: list[tuple[int, float]] = []
         self.setMinimumWidth(220)
+
+    def set_bucket(self, bucket: int) -> None:
+        self.bucket = max(1, int(bucket or 1))
+        self.update()
+
+    def _tick(self) -> float:
+        prices = sorted({price for price, _size in self.asks[:12] + self.bids[:12] if price > 0})
+        diffs = [b - a for a, b in zip(prices, prices[1:]) if b - a > 0]
+        return min(diffs) if diffs else 0.1
+
+    def _aggregate(self, rows: list[tuple[float, float]], bids: bool) -> list[tuple[float, float]]:
+        if self.bucket <= 1 or not rows:
+            return list(rows)
+        width = self._tick() * self.bucket
+        if width <= 0:
+            return list(rows)
+        grouped: dict[float, float] = {}
+        for price, size in rows:
+            key = math.floor(price / width) * width
+            grouped[key] = grouped.get(key, 0.0) + size
+        return sorted(grouped.items(), key=lambda item: item[0], reverse=bids)
+
+    def imbalance_text(self) -> str:
+        if not self.last:
+            return "0.05% —   0.10% —"
+        parts = []
+        for band in (0.0005, 0.001):
+            span = self.last * band
+            bid = sum(size for price, size in self.bids if price >= self.last - span)
+            ask = sum(size for price, size in self.asks if price <= self.last + span)
+            total = bid + ask
+            if total <= 0:
+                parts.append(f"{band * 100:.2f}% —")
+            else:
+                parts.append(f"{band * 100:.2f}% {(bid - ask) / total * 100:+.0f}%")
+        return "  ".join(parts)
+
+    def mousePressEvent(self, event) -> None:
+        y = event.position().y()
+        for top, price in self._hits:
+            if top <= y < top + 18:
+                self.price_picked.emit(float(price))
+                return
 
     def set_book(self, book, last: float) -> None:
         self.bids = list(book.bids[:40]) if book else []
@@ -243,8 +300,9 @@ class BookLadder(QWidget):
         painter.drawText(4, 0, price_w - 4, row_h, header, "价格")
         painter.drawText(price_w, 0, qty_w - 4, row_h, right, "数量")
         painter.drawText(price_w + qty_w, 0, cum_w - 6, row_h, right, "累计")
-        shown_asks = self.asks[:levels]
-        shown_bids = self.bids[:levels]
+        self._hits = []
+        shown_asks = self._aggregate(self.asks, False)[:levels]
+        shown_bids = self._aggregate(self.bids, True)[:levels]
         asks = list(reversed(shown_asks))
         top = row_h
         max_size = max([s for _, s in shown_bids + shown_asks] or [1])
@@ -265,7 +323,9 @@ class BookLadder(QWidget):
             painter.drawText(price_w + qty_w, y, cum_w - 6, row_h, right, _book_qty(total))
 
         for i, (price, size) in enumerate(asks):
-            row(top + i * row_h, price, size, ask_cums[i] if i < len(ask_cums) else size, TOKENS.negative, QColor(240, 91, 100, 42))
+            y = top + i * row_h
+            self._hits.append((y, price))
+            row(y, price, size, ask_cums[i] if i < len(ask_cums) else size, TOKENS.negative, QColor(240, 91, 100, 42))
         mid = top + len(asks) * row_h
         painter.fillRect(0, mid, width, row_h + 2, QColor(TOKENS.raised))
         painter.setPen(QColor(TOKENS.text))
@@ -277,11 +337,43 @@ class BookLadder(QWidget):
         y0 = mid + row_h + 2
         for price, size in shown_bids:
             cum += size
+            self._hits.append((y0, price))
             row(y0, price, size, cum, TOKENS.positive, QColor(38, 194, 129, 42))
             y0 += row_h
         if not self.asks and not self.bids:
             painter.setPen(QColor(TOKENS.muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "等待盘口")
+
+
+class BookPanel(QWidget):
+    price_picked = Signal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(4, 2, 4, 2)
+        title = QLabel("聚合")
+        title.setStyleSheet(f"color:{TOKENS.muted};")
+        self.step = QComboBox()
+        for size in (1, 5, 10, 50):
+            self.step.addItem(f"{size}×", size)
+        self.bias = QLabel("0.05% —   0.10% —")
+        self.bias.setFont(mono(11))
+        bar.addWidget(title)
+        bar.addWidget(self.step)
+        bar.addWidget(self.bias, 1)
+        self.ladder = BookLadder()
+        self.step.currentIndexChanged.connect(lambda: self.ladder.set_bucket(int(self.step.currentData() or 1)))
+        self.ladder.price_picked.connect(self.price_picked)
+        layout.addLayout(bar)
+        layout.addWidget(self.ladder, 1)
+
+    def set_book(self, book, last: float) -> None:
+        self.ladder.set_book(book, last)
+        self.bias.setText(self.ladder.imbalance_text())
 
 
 class TradesTape(QWidget):
@@ -319,8 +411,10 @@ class OrderTicket(QWidget):
         self._price_edited = False
         self._last = 0.0
         self._context = None
+        self._edge = TOKENS.warning
+        self._mmr = 0.004
         grid = QGridLayout(self)
-        grid.setContentsMargins(8, 6, 8, 6)
+        grid.setContentsMargins(10, 6, 8, 6)
         grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(4)
         self.buy = QPushButton("买入")
@@ -343,16 +437,70 @@ class OrderTicket(QWidget):
         grid.addWidget(self.pos_label, 0, 2, 1, 2)
         grid.addWidget(QLabel("类型"), 1, 0)
         self.kind = QComboBox()
-        self.kind.addItems(["限价", "市价", "止损", "止损限价"])
-        self.kind.currentIndexChanged.connect(self._sync_fields)
-        grid.addWidget(self.kind, 1, 1)
-        grid.addWidget(QLabel("杠杆"), 1, 2)
+        self.kind.addItems(["市价", "限价", "止损", "止损限价"])
+        grid.addWidget(self.kind, 1, 1, 1, 3)
+        grid.addWidget(QLabel("数量"), 2, 0)
+        self.qty_edit = QLineEdit("0.01")
+        self.qty_edit.setFont(mono(12))
+        self.qty_edit.textEdited.connect(self._qty_touched)
+        self.unit = QLabel("BTC")
+        grid.addWidget(self.qty_edit, 2, 1)
+        grid.addWidget(self.unit, 2, 2)
+        self.risk = QDoubleSpinBox()
+        self.risk.setRange(0, 5)
+        self.risk.setDecimals(2)
+        self.risk.setSingleStep(0.1)
+        self.risk.setSuffix("%")
+        self.risk.valueChanged.connect(lambda _v: self._preview())
+        grid.addWidget(self.risk, 2, 3)
+        grid.addWidget(QLabel("止损"), 3, 0)
+        self.sl = QLineEdit()
+        self.sl.setFont(mono(12))
+        self.sl.setPlaceholderText("止损价")
+        self.sl.textEdited.connect(lambda _t: self._preview())
+        self.loss = QLabel("最多亏 —")
+        self.loss.setStyleSheet(f"color:{TOKENS.warning};")
+        grid.addWidget(self.sl, 3, 1)
+        grid.addWidget(self.loss, 3, 2, 1, 2)
+        self.price_label = QLabel("价格")
+        self.price = QLineEdit()
+        self.price.setFont(mono(12))
+        self.price.textEdited.connect(lambda _t: self._mark_price())
+        grid.addWidget(self.price_label, 4, 0)
+        grid.addWidget(self.price, 4, 1, 1, 3)
+        self.margin_value = QLabel("保证金 —")
+        self.liq_value = QLabel("强平 —")
+        self.fee_value = QLabel("手续费 —")
+        for label in (self.margin_value, self.liq_value, self.fee_value):
+            label.setFont(mono(11))
+        grid.addWidget(self.margin_value, 5, 0, 1, 2)
+        grid.addWidget(self.liq_value, 5, 2)
+        grid.addWidget(self.fee_value, 5, 3)
+        self.submit = QPushButton("市价买入 BTCUSDT")
+        self.submit.setObjectName("submitBuy")
+        self.submit.clicked.connect(self._submit)
+        grid.addWidget(self.submit, 6, 0, 1, 4)
+        self.error = QLabel("")
+        self.error.setStyleSheet(f"color:{TOKENS.negative};")
+        self.error.setWordWrap(True)
+        grid.addWidget(self.error, 7, 0, 1, 4)
+        self.more = QPushButton("高级")
+        self.more.setObjectName("flat")
+        self.more.setCheckable(True)
+        self.more.toggled.connect(self._toggle_more)
+        grid.addWidget(self.more, 8, 0, 1, 4)
+        self.advanced = QWidget()
+        extra = QGridLayout(self.advanced)
+        extra.setContentsMargins(0, 0, 0, 0)
+        extra.setHorizontalSpacing(6)
+        extra.setVerticalSpacing(4)
+        extra.addWidget(QLabel("杠杆"), 0, 0)
         self.lev = QDoubleSpinBox()
         self.lev.setRange(1, 125)
         self.lev.setDecimals(0)
         self.lev.setValue(5)
         self.lev.valueChanged.connect(lambda v: self.leverage_changed.emit(float(v)))
-        grid.addWidget(self.lev, 1, 3)
+        extra.addWidget(self.lev, 0, 1)
         self.cross = QPushButton("全仓")
         self.iso = QPushButton("逐仓")
         self.cross.setCheckable(True)
@@ -362,57 +510,64 @@ class OrderTicket(QWidget):
         modes.setExclusive(True)
         modes.addButton(self.cross)
         modes.addButton(self.iso)
-        grid.addWidget(self.cross, 2, 0)
-        grid.addWidget(self.iso, 2, 1)
+        self.cross.clicked.connect(lambda: self._preview())
+        self.iso.clicked.connect(lambda: self._preview())
+        extra.addWidget(self.cross, 0, 2)
+        extra.addWidget(self.iso, 0, 3)
         self.reduce = QCheckBox("只减仓")
         self.post = QCheckBox("只做 Maker")
-        grid.addWidget(self.reduce, 2, 2)
-        grid.addWidget(self.post, 2, 3)
-        self.price_label = QLabel("价格")
-        self.price = QLineEdit()
-        self.price.setFont(mono(12))
-        self.price.textEdited.connect(lambda _t: self._mark_price())
+        extra.addWidget(self.reduce, 1, 0, 1, 2)
+        extra.addWidget(self.post, 1, 2, 1, 2)
         self.stop_label = QLabel("触发价")
         self.stop = QLineEdit()
         self.stop.setFont(mono(12))
-        grid.addWidget(self.price_label, 3, 0)
-        grid.addWidget(self.price, 3, 1)
-        grid.addWidget(self.stop_label, 3, 2)
-        grid.addWidget(self.stop, 3, 3)
-        grid.addWidget(QLabel("数量"), 4, 0)
-        self.qty_edit = QLineEdit("0.01")
-        self.qty_edit.setFont(mono(12))
-        self.qty_edit.textEdited.connect(lambda _t: setattr(self, "_qty_edited", True))
-        self.unit = QLabel("BTC")
-        grid.addWidget(self.qty_edit, 4, 1)
-        grid.addWidget(self.unit, 4, 2)
-        grid.addWidget(QLabel("名义 USDT"), 5, 0)
-        self.notional = QLineEdit("1000")
-        self.notional.setFont(mono(12))
-        self.notional.textEdited.connect(self._notional_edited)
-        grid.addWidget(self.notional, 5, 1, 1, 3)
-        grid.addWidget(QLabel("止盈"), 6, 0)
+        extra.addWidget(self.stop_label, 2, 0)
+        extra.addWidget(self.stop, 2, 1)
+        extra.addWidget(QLabel("止盈"), 2, 2)
         self.tp = QLineEdit()
         self.tp.setFont(mono(12))
-        grid.addWidget(self.tp, 6, 1)
-        grid.addWidget(QLabel("止损"), 6, 2)
-        self.sl = QLineEdit()
-        self.sl.setFont(mono(12))
-        grid.addWidget(self.sl, 6, 3)
-        self.meta = QLabel("保证金 —    手续费 —    可用 —")
-        self.meta.setStyleSheet(f"color:{TOKENS.muted};")
-        self.meta.setWordWrap(True)
-        grid.addWidget(self.meta, 7, 0, 1, 4)
-        self.submit = QPushButton("买入 BTCUSDT")
-        self.submit.setObjectName("submitBuy")
-        self.submit.clicked.connect(self._submit)
-        grid.addWidget(self.submit, 8, 0, 1, 4)
-        self.error = QLabel("")
-        self.error.setStyleSheet(f"color:{TOKENS.negative};")
-        self.error.setWordWrap(True)
-        grid.addWidget(self.error, 9, 0, 1, 4)
+        extra.addWidget(self.tp, 2, 3)
+        extra.addWidget(QLabel("名义"), 3, 0)
+        self.notional = QLineEdit()
+        self.notional.setFont(mono(12))
+        self.notional.textEdited.connect(self._notional_edited)
+        extra.addWidget(self.notional, 3, 1, 1, 3)
+        self.limit_note = QLabel("本地撮合，单一维持保证金率，单向净头寸。")
+        self.limit_note.setWordWrap(True)
+        self.limit_note.setStyleSheet(f"color:{TOKENS.muted};")
+        extra.addWidget(self.limit_note, 4, 0, 1, 4)
+        self.advanced.setVisible(False)
+        grid.addWidget(self.advanced, 9, 0, 1, 4)
         grid.setRowStretch(10, 1)
         self._sync_fields()
+        self.kind.currentIndexChanged.connect(self._sync_fields)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.fillRect(0, 0, 3, self.height(), QColor(self._edge))
+
+    def set_desk_mode(self, mode: str) -> None:
+        edges = {"demo": TOKENS.warning, "paper": TOKENS.accent, "live": TOKENS.negative}
+        self._edge = edges.get(mode, TOKENS.line)
+        self.update()
+
+    def _toggle_more(self, on: bool) -> None:
+        self.advanced.setVisible(on)
+
+    def _qty_touched(self, _text: str) -> None:
+        self._qty_edited = True
+        if self.risk.value() > 0:
+            self.risk.blockSignals(True)
+            self.risk.setValue(0)
+            self.risk.blockSignals(False)
+
+    def fill_limit(self, price: float) -> None:
+        self.kind.setCurrentText("限价")
+        self._price_edited = True
+        self.price.setText(f"{price:.4f}".rstrip("0").rstrip(".") if price < 10 else f"{price:.2f}")
+        self._sync_fields()
+        self._preview()
 
     def _mark_price(self) -> None:
         self._price_edited = True
@@ -420,7 +575,8 @@ class OrderTicket(QWidget):
     def _set_side(self, side: str) -> None:
         self._side = side
         self.submit.setObjectName("submitBuy" if side == "buy" else "submitSell")
-        self.submit.setText(("买入 " if side == "buy" else "卖出 ") + display_symbol(self.symbol))
+        verb = "买入" if side == "buy" else "卖出"
+        self.submit.setText(f"{self.kind.currentText()}{verb} {display_symbol(self.symbol)}")
         self.submit.style().unpolish(self.submit)
         self.submit.style().polish(self.submit)
         self._preview()
@@ -463,7 +619,19 @@ class OrderTicket(QWidget):
         if snapshot is None and self._context:
             snapshot = self._context[1]
         price = self._float(self.price.text()) or self._last
+        equity = snapshot.equity if snapshot else 0
+        stop_px = self._float(self.sl.text())
+        entry = price or self._last
+        if self.risk.value() > 0 and stop_px and entry and equity and not self.qty_edit.hasFocus():
+            distance = abs(entry - stop_px)
+            if distance > 0:
+                sized = equity * (self.risk.value() / 100.0) / distance
+                self.qty_edit.setText(f"{sized:.6f}".rstrip("0").rstrip("."))
         amount = self._float(self.qty_edit.text())
+        if stop_px and entry and amount:
+            self.loss.setText(f"最多亏 {usd(abs(entry - stop_px) * amount)}")
+        else:
+            self.loss.setText("最多亏 —")
         if self._last and amount:
             self.notional.blockSignals(True)
             if not self.notional.hasFocus():
@@ -473,10 +641,15 @@ class OrderTicket(QWidget):
         fee_rate = 0.0002 if self.post.isChecked() or self.kind.currentText() == "限价" else 0.0005
         fee = notion * fee_rate
         margin = notion / self.lev.value() if self.lev.value() else 0
-        available = snapshot.available if snapshot else 0
-        self.meta.setText(
-            f"保证金 {usd(margin)}    名义 {usd(notion)}    手续费 {usd(fee)}    可用 {usd(available)}"
-        )
+        side = "long" if self._side == "buy" else "short"
+        wallet = snapshot.wallet if snapshot else 0
+        if self.iso.isChecked():
+            liq = isolated_liq(side, entry or 0, amount, margin, self._mmr)
+        else:
+            liq = cross_liq(side, entry or 0, amount, self._mmr, wallet)
+        self.margin_value.setText(f"保证金 {usd(margin)}")
+        self.liq_value.setText(f"强平 {px(liq) if liq else '—'}")
+        self.fee_value.setText(f"手续费 {usd(fee)}")
 
     def _notional_edited(self, text: str) -> None:
         price = self._float(self.price.text()) or self._last
@@ -492,6 +665,7 @@ class OrderTicket(QWidget):
         self.stop.setVisible(kind in ("止损", "止损限价"))
         self.stop_label.setVisible(kind in ("止损", "止损限价"))
         self.post.setEnabled(kind == "限价")
+        self._set_side(self._side)
 
     def set_error(self, text: str) -> None:
         self.error.setStyleSheet(f"color:{TOKENS.negative};")

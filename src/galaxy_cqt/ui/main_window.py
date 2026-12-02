@@ -7,11 +7,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QDockWidget, QInputDialog, QLabel, QMainWindow, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget, QVBoxLayout, QWidget
 
 from galaxy_cqt.core.models import OrderRequest, now_ms
 from galaxy_cqt.exchanges.paper import PaperBroker
-from galaxy_cqt.exchanges.symbols import VENUES, display_symbol
+from galaxy_cqt.exchanges.symbols import TIMEFRAMES, VENUES, display_symbol
 from galaxy_cqt.shell.commands import CommandRegistry
 from galaxy_cqt.shell.docks import DockRegistry
 from galaxy_cqt.shell.links import LinkBus
@@ -25,7 +25,7 @@ from galaxy_cqt.ui.chart import ChartPanel
 from galaxy_cqt.ui.dialogs import AboutDialog, ArmDialog, SettingsDialog, ShortcutDialog, StrategyEditor, confirm
 from galaxy_cqt.ui.flow import FlowBoard, ProfileStrip
 from galaxy_cqt.ui.formatters import clock_text
-from galaxy_cqt.ui.panels import AccountPanel, BookLadder, OrderTicket, TickerBar, TradesTape, Watchlist
+from galaxy_cqt.ui.panels import AccountPanel, BookPanel, OrderTicket, TickerBar, TradesTape, Watchlist
 from galaxy_cqt.ui.session import Session
 from galaxy_cqt.ui.theme import LINE, PANEL, mono
 
@@ -36,6 +36,7 @@ class MainWindow(QMainWindow):
         self.session = session
         self._snap = None
         self._conn_text = "连接中"
+        self._freeze_chart = False
         self.setWindowTitle("GalaxyCQT Terminal")
         self.resize(1440, 900)
         self._build_chrome()
@@ -55,7 +56,7 @@ class MainWindow(QMainWindow):
         self.ticker = TickerBar()
         self.ticker.setStyleSheet(f"background:{PANEL}; border-bottom:1px solid {LINE};")
         self.chart = ChartPanel()
-        self.book = BookLadder()
+        self.book = BookPanel()
         self.tape = TradesTape()
         self.watch = Watchlist()
         self.ticket = OrderTicket()
@@ -64,8 +65,10 @@ class MainWindow(QMainWindow):
         self.backtest = BacktestPanel(self.session)
         self.flow_board = FlowBoard()
         self.profile = ProfileStrip()
-        self.blotter.set_backtest(self.backtest)
-        self.blotter.set_flow(self.flow_board)
+        self.bottom = QStackedWidget()
+        self.bottom.addWidget(self.blotter)
+        self.bottom.addWidget(self.flow_board)
+        self.bottom.addWidget(self.backtest)
         center = QSplitter(Qt.Orientation.Horizontal)
         book_tape = QSplitter(Qt.Orientation.Vertical)
         book_tape.addWidget(self.book)
@@ -125,7 +128,7 @@ class MainWindow(QMainWindow):
         self.ticket_dock = self.docks.register("ticket", "委托", self.ticket, Qt.DockWidgetArea.RightDockWidgetArea)
         self.account_dock = self.docks.register("account", "账户", self.account, Qt.DockWidgetArea.RightDockWidgetArea)
         self.context_dock = self.docks.register("context", "上下文", self.context, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.blotter, Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.inner.splitDockWidget(self.ticket_dock, self.account_dock, Qt.Orientation.Vertical)
         self.inner.tabifyDockWidget(self.account_dock, self.context_dock)
         self.account_dock.raise_()
@@ -228,7 +231,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(keys)
         help_menu.addAction(about)
 
-        for i in range(8):
+        for i in range(4):
             action = QAction(self)
             action.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
             action.triggered.connect(lambda _checked=False, index=i: self.blotter.setCurrentIndex(index))
@@ -240,13 +243,15 @@ class MainWindow(QMainWindow):
         s.ticker.connect(self._on_ticker)
         s.book.connect(self._on_book)
         s.tape.connect(self.tape.set_trades)
-        s.candles_reset.connect(self.chart.set_candles)
-        s.candle_tick.connect(self.chart.update_candle)
+        s.candles_reset.connect(self._on_candles_reset)
+        s.candle_tick.connect(self._on_candle_tick)
         s.account.connect(self._on_account)
         s.connection.connect(self._on_connection)
         s.log.connect(self.blotter.append_log)
         s.venue_changed.connect(lambda _venue: self._sync_checks())
         self.watch.selected.connect(self._select_symbol)
+        self.book.price_picked.connect(self.ticket.fill_limit)
+        self.backtest.trade_selected.connect(self._review_trade)
         self.watch.added.connect(self._add_symbol)
         self.chart.timeframe_changed.connect(self._timeframe)
         self.chart.hline_clicked.connect(self._hline)
@@ -322,6 +327,12 @@ class MainWindow(QMainWindow):
         for panel_id, title in self._panel_actions.items():
             self.commands.add(f"panel.{panel_id}", f"显示{title.text()}", lambda pid=panel_id: self._show_panel(pid))
         self.commands.add("focus.search", "搜索品种", self.header.search.setFocus)
+        for symbol in cfg.watchlist:
+            self.commands.add(f"symbol.{symbol}", f"品种：{display_symbol(symbol)}", lambda value=symbol: self._select_symbol(value))
+        for tf in TIMEFRAMES:
+            self.commands.add(f"tf.{tf}", f"周期：{tf}", lambda value=tf: self._timeframe(value))
+        self.commands.add("trade.flat", "一键全平", lambda: self._flatten(None))
+        self.commands.add("trade.cancel", "全部撤单", self._cancel_all)
         self.header.set_symbols([display_symbol(symbol) for symbol in cfg.watchlist])
         if not cfg.window_state:
             self._apply_workspace(cfg.workspace_id if cfg.workspace_id in self.workspace_book.items else "market", persist=False)
@@ -343,6 +354,17 @@ class MainWindow(QMainWindow):
         else:
             self.docks.apply_visibility(item.panels)
         self.chart._set_view(item.chart_view)
+        if item.id == "quant":
+            self.bottom.setCurrentWidget(self.backtest)
+        elif item.id == "orderflow":
+            self.bottom.setCurrentWidget(self.flow_board)
+        else:
+            self.bottom.setCurrentWidget(self.blotter)
+            if self._freeze_chart:
+                self._freeze_chart = False
+                self.session.publish()
+        if item.id == "quant" and not item.state:
+            self.inner.resizeDocks([self.blotter_dock], [440], Qt.Orientation.Vertical)
         self.session.cfg.workspace_id = item.id
         self._fill_workspace_picker()
         self._sync_panel_checks()
@@ -422,7 +444,26 @@ class MainWindow(QMainWindow):
         CommandPalette(self.commands.all(), self).exec()
 
     def _chrome(self) -> None:
+        self.ticket.set_desk_mode(self.session.mode)
         self._refresh_status()
+
+    def _on_candles_reset(self, candles, overlays) -> None:
+        if self._freeze_chart:
+            return
+        self.chart.set_candles(candles, overlays)
+
+    def _on_candle_tick(self, candle, tail) -> None:
+        if self._freeze_chart:
+            return
+        self.chart.update_candle(candle, tail)
+
+    def _review_trade(self, ts_ms: int) -> None:
+        candles = list(self.backtest._last_candles)
+        if candles:
+            self._freeze_chart = True
+            self.chart.set_timeframe(self.backtest.tf.currentText())
+            self.chart.set_candles(candles, {})
+        self.chart.focus_time(ts_ms)
 
     def _tick_clock(self) -> None:
         self._refresh_status()
@@ -563,10 +604,10 @@ class MainWindow(QMainWindow):
             self.blotter.setCurrentIndex(0)
         elif order.status == "untriggered":
             self.ticket.set_notice(f"条件单已提交 {side} {order.qty:g} {name}")
-            self.blotter.setCurrentIndex(2)
+            self.blotter.show_orders(True)
         else:
             self.ticket.set_notice(f"已挂单 {side} {order.qty:g} {name}")
-            self.blotter.setCurrentIndex(1)
+            self.blotter.show_orders(False)
 
     def _leverage(self, leverage: float) -> None:
         self.session.cfg.leverage = leverage
@@ -682,7 +723,7 @@ class MainWindow(QMainWindow):
         self._save_shot(out / "desk-demo.png")
         self.ticket.grab().save(str(out / "order-ticket.png"))
         self.resize(1480, 980)
-        self.blotter.setCurrentIndex(5)
+        self._apply_workspace("quant", persist=False)
         self.inner.resizeDocks([self.blotter_dock], [460], Qt.Orientation.Vertical)
         self.backtest.split.setSizes([520, 760])
         self.backtest.source.setCurrentText("内置样本")

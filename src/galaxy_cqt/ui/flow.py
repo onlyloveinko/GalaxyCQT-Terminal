@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
+from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.core.orderflow import (
     book_heatmap,
     bracket_ms_for,
@@ -92,7 +93,7 @@ class FlowChart(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         painter.setFont(mono(11))
         snap = self.snap or {}
         if self.mode == "heat":
@@ -146,7 +147,7 @@ class FlowChart(QWidget):
         if len(books) < 2:
             _empty(painter, self.rect(), "盘口热力图等待快照。约两秒一列，只含当前档位。")
             return
-        grid = book_heatmap(books, columns=80, rows=48)
+        grid = book_heatmap(books, columns=36, rows=28)
         if not grid.values or len(grid.prices) < 2:
             _empty(painter, self.rect(), "盘口热力图还没有挂单")
             return
@@ -166,9 +167,9 @@ class FlowChart(QWidget):
             for r, value in enumerate(column):
                 if value <= 0:
                     continue
-                alpha = int(28 + 210 * (value / peak) ** 0.55)
+                alpha = int(70 + 185 * (value / peak) ** 0.45)
                 y = frame["top"] + (len(grid.prices) - 1 - r) * row_h
-                painter.fillRect(int(frame["left"] + c * slot), int(y), max(int(slot) - 1, 1), max(int(row_h) - 1, 1), QColor(212, 160, 23, alpha))
+                painter.fillRect(int(frame["left"] + c * slot), int(y), max(int(slot), 2), max(int(row_h), 2), QColor(76, 154, 255, alpha))
         self._axis(painter, frame, lo, hi, snap.get("last") or hi)
         painter.setPen(QColor("#6B7380"))
         painter.setFont(mono(10))
@@ -215,7 +216,7 @@ class FlowChart(QWidget):
                 color = QColor(61, 220, 151, alpha) if cell.delta >= 0 else QColor(240, 97, 109, alpha)
                 painter.fillRect(int(x) + 1, int(min(y1, y2)), max(int(slot) - 2, 1), max(int(abs(y2 - y1)) - 1, 1), color)
                 if slot >= 46 and abs(y2 - y1) >= 14:
-                    painter.setPen(QColor("#0A0C0F"))
+                    painter.setPen(QColor(TOKENS.canvas))
                     painter.setFont(mono(9))
                     painter.drawText(int(x), int(min(y1, y2)), int(slot), int(abs(y2 - y1)), Qt.AlignmentFlag.AlignCenter, f"{_lot(cell.buy)}×{_lot(cell.sell)}")
             if slot >= 36:
@@ -315,7 +316,7 @@ class FlowChart(QWidget):
         if lo <= last <= hi:
             y = int(self._y(frame, lo, hi, last))
             painter.fillRect(x, y - 8, 68, 16, QColor("#D4A017"))
-            painter.setPen(QColor("#0A0C0F"))
+            painter.setPen(QColor(TOKENS.canvas))
             painter.drawText(x + 2, y - 8, 64, 16, Qt.AlignmentFlag.AlignVCenter, px(last))
 
     def _profile_rail(self, painter, frame, levels, poc, lo, hi) -> None:
@@ -398,7 +399,7 @@ class _Canvas(QWidget):
 class LiqCanvas(_Canvas):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         painter.setFont(mono(11))
         liqs = (self.snap or {}).get("liqs") or []
         if not liqs:
@@ -430,7 +431,7 @@ class LiqCanvas(_Canvas):
 class SessionCanvas(_Canvas):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         painter.setFont(mono(11))
         trades = (self.snap or {}).get("trades") or []
         if not trades:
@@ -463,7 +464,7 @@ class SessionCanvas(_Canvas):
 class DepthCanvas(_Canvas):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         painter.setFont(mono(12))
         book = (self.snap or {}).get("book")
         last = (self.snap or {}).get("last") or 0
@@ -515,7 +516,7 @@ class DepthCanvas(_Canvas):
 class GexCanvas(_Canvas):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         painter.setFont(mono(11))
         book = self.extra
         if book is None:

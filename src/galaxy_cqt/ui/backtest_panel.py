@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.backtest.data import bundled_sample
 from galaxy_cqt.backtest.engine import BacktestConfig, run_backtest
 from galaxy_cqt.exchanges.ccxt_rest import CcxtRest
@@ -65,16 +66,16 @@ class EquityChart(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0A0C0F"))
+        painter.fillRect(self.rect(), QColor(TOKENS.canvas))
         if len(self.curve) < 2:
-            painter.setPen(QColor("#8B939F"))
+            painter.setPen(QColor(TOKENS.muted))
             painter.setFont(mono(12))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "运行后显示权益与回撤")
             return
         top_h = int(self.height() * 0.68)
-        self._line(painter, self.curve, 4, top_h - 8, "#D4A017", fill=False)
-        self._line(painter, [(ts, value) for ts, value in self.dd], top_h, self.height() - 4, "#F0616D", fill=True)
-        painter.setPen(QColor("#8B939F"))
+        self._line(painter, self.curve, 4, top_h - 8, TOKENS.accent, fill=False)
+        self._line(painter, [(ts, value) for ts, value in self.dd], top_h, self.height() - 4, TOKENS.negative, fill=True)
+        painter.setPen(QColor(TOKENS.muted))
         painter.setFont(mono(11))
         painter.drawText(6, 14, f"权益 {usd(self.curve[-1][1])}")
         if self.dd:
@@ -100,7 +101,7 @@ class EquityChart(QWidget):
             painter.drawLine(int(a[0]), int(a[1]), int(b[0]), int(b[1]))
         if fill and points:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(240, 97, 109, 40))
+            painter.setBrush(QColor(240, 91, 100, 48))
             from PySide6.QtGui import QPolygon
             from PySide6.QtCore import QPoint
 
@@ -112,14 +113,25 @@ class EquityChart(QWidget):
 
 
 class BacktestPanel(QWidget):
+    trade_selected = Signal(int)
+
     def __init__(self, session, parent=None):
         super().__init__(parent)
         self.session = session
         self._job: _Run | None = None
         self._classes = []
+        self._last_candles = []
+        self._entry_ts: list[int] = []
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 4, 6, 4)
         root.setSpacing(4)
+        body = QSplitter(Qt.Orientation.Vertical)
+        top = QSplitter(Qt.Orientation.Horizontal)
+        self.chart = EquityChart()
+        side = QWidget()
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(4)
         controls = QGridLayout()
         controls.setHorizontalSpacing(6)
         controls.setVerticalSpacing(3)
@@ -158,27 +170,28 @@ class BacktestPanel(QWidget):
         self.run_btn = QPushButton("运行回测")
         self.run_btn.setObjectName("amber")
         self.run_btn.clicked.connect(self.run)
-        labels = [
-            (0, 0, "策略", self.strategy),
-            (0, 2, "数据", self.source),
-            (0, 4, "合约", self.symbol),
-            (0, 6, "周期", self.tf),
-            (1, 0, "初始权益", self.equity),
-            (1, 2, "杠杆", self.leverage),
-            (1, 4, "保证金比例", self.margin_pct),
-            (1, 6, "模式", self.mode),
-            (2, 0, "Taker bps", self.fee),
-            (2, 2, "滑点 bps", self.slip),
+        fields = [
+            ("策略", self.strategy),
+            ("数据", self.source),
+            ("合约", self.symbol),
+            ("周期", self.tf),
+            ("初始权益", self.equity),
+            ("杠杆", self.leverage),
+            ("保证金比例", self.margin_pct),
+            ("模式", self.mode),
+            ("Taker bps", self.fee),
+            ("滑点 bps", self.slip),
         ]
-        for row, col, text, widget in labels:
-            controls.addWidget(QLabel(text), row, col)
-            controls.addWidget(widget, row, col + 1)
-        controls.addWidget(self.funding, 2, 4, 1, 2)
-        controls.addWidget(self.run_btn, 2, 6, 1, 2)
-        root.addLayout(controls)
+        for index, (text, widget) in enumerate(fields):
+            controls.addWidget(QLabel(text), index, 0)
+            controls.addWidget(widget, index, 1)
+        controls.addWidget(self.funding, len(fields), 0, 1, 2)
+        controls.addWidget(self.run_btn, len(fields) + 1, 0, 1, 2)
         self.note = QLabel("样本策略只说明接口，不构成收益承诺。信号在收盘产生，下一根开盘成交。")
-        self.note.setStyleSheet("color:#8B939F;")
-        root.addWidget(self.note)
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{TOKENS.muted};")
+        side_layout.addLayout(controls)
+        side_layout.addWidget(self.note)
         self.metrics = QGridLayout()
         self.metric_labels: dict[str, QLabel] = {}
         names = [
@@ -197,15 +210,17 @@ class BacktestPanel(QWidget):
         ]
         for i, (title, key) in enumerate(names):
             lab = QLabel(title)
-            lab.setStyleSheet("color:#8B939F;")
+            lab.setStyleSheet(f"color:{TOKENS.muted};")
             val = QLabel("—")
             val.setFont(mono(12))
-            self.metrics.addWidget(lab, i // 6, (i % 6) * 2)
-            self.metrics.addWidget(val, i // 6, (i % 6) * 2 + 1)
+            self.metrics.addWidget(lab, i // 2, (i % 2) * 2)
+            self.metrics.addWidget(val, i // 2, (i % 2) * 2 + 1)
             self.metric_labels[key] = val
-        root.addLayout(self.metrics)
-        self.split = QSplitter(Qt.Orientation.Horizontal)
-        self.chart = EquityChart()
+        side_layout.addLayout(self.metrics)
+        side_layout.addStretch(1)
+        top.addWidget(self.chart)
+        top.addWidget(side)
+        top.setSizes([760, 360])
         self.table = QTableWidget(0, 10)
         self.table.setHorizontalHeaderLabels(["方向", "开仓", "平仓", "开仓价", "平仓价", "数量", "净盈亏", "手续费", "资金费", "原因"])
         self.table.verticalHeader().setVisible(False)
@@ -213,10 +228,12 @@ class BacktestPanel(QWidget):
         self.table.setFont(mono(12))
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
-        self.split.addWidget(self.chart)
-        self.split.addWidget(self.table)
-        self.split.setSizes([460, 640])
-        root.addWidget(self.split, 1)
+        self.table.cellClicked.connect(self._focus_trade)
+        body.addWidget(top)
+        body.addWidget(self.table)
+        body.setSizes([280, 180])
+        root.addWidget(body, 1)
+        self.split = body
         self.reload_strategies()
         self.strategy.currentIndexChanged.connect(self._on_strategy)
         self._fill_symbols()
@@ -291,6 +308,7 @@ class BacktestPanel(QWidget):
             margin_pct=float(self.margin_pct.value()),
             funding=self.funding.isChecked(),
         )
+        self._last_candles = list(candles)
         self.run_btn.setEnabled(False)
         self.note.setText("回测运行中")
         self._job = _Run(cls, candles, funding, cfg)
@@ -319,6 +337,7 @@ class BacktestPanel(QWidget):
             margin_pct=float(self.margin_pct.value()),
             funding=self.funding.isChecked(),
         )
+        self._last_candles = list(candles)
         self._show(run_backtest(candles, funding, instantiate(cls), cfg))
 
     def _load(self, source: str, symbol: str, tf: str):
@@ -363,16 +382,17 @@ class BacktestPanel(QWidget):
         self.metric_labels["liquidations"].setText(str(metrics["liquidations"]))
         for key in ("total_return", "cagr"):
             self.metric_labels[key].setStyleSheet(f"color:{pnl_color(metrics[key])};")
-        self.metric_labels["max_drawdown"].setStyleSheet("color:#F0616D;")
+        self.metric_labels["max_drawdown"].setStyleSheet(f"color:{TOKENS.negative};")
         self.chart.set_result(result.equity_curve, metrics.get("drawdown_series") or [])
         trades = result.trades
+        self._entry_ts = [int(trade.entry_ts) for trade in trades]
         self.table.setRowCount(len(trades))
         reason = {"signal": "信号", "stop": "止损", "take_profit": "止盈", "liquidation": "强平", "eod": "样本结束"}
         for i, trade in enumerate(trades):
-            color = "#3DDC97" if trade.side == "long" else "#F0616D"
+            color = TOKENS.positive if trade.side == "long" else TOKENS.negative
             _cell(self.table, i, 0, "多" if trade.side == "long" else "空", color)
-            _cell(self.table, i, 1, date_text(trade.entry_ts), "#8B939F")
-            _cell(self.table, i, 2, date_text(trade.exit_ts), "#8B939F")
+            _cell(self.table, i, 1, date_text(trade.entry_ts), TOKENS.muted)
+            _cell(self.table, i, 2, date_text(trade.exit_ts), TOKENS.muted)
             _cell(self.table, i, 3, px(trade.entry), right=True)
             _cell(self.table, i, 4, px(trade.exit), right=True)
             _cell(self.table, i, 5, qty(trade.qty), right=True)
@@ -397,3 +417,7 @@ class BacktestPanel(QWidget):
                 clean[key] = value
         payload["metrics"] = clean
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def _focus_trade(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._entry_ts):
+            self.trade_selected.emit(self._entry_ts[row])

@@ -29,6 +29,7 @@ from galaxy_cqt.paths import asset_dir, font_dir
 from galaxy_cqt.ui.drawings import COLORS, clean_drawing, fib_prices, ray_end, segment_distance
 from galaxy_cqt.ui.flow import FlowChart
 from galaxy_cqt.ui.formatters import px
+from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.ui.theme import mono
 
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
@@ -37,16 +38,16 @@ os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 _HK = ZoneInfo("Asia/Hong_Kong")
 
 _TOOLS = (
-    ("cross", "十字", "十字线。拖动平移，滚轮缩放。"),
-    ("select", "选择", "选中画线，拖端点改位置。Delete 删除。"),
-    ("trend", "趋势", "点起点，再点终点。"),
-    ("ray", "射线", "从起点穿过第二点，向一端延伸。"),
-    ("hline", "水平", "锁在价格上的水平线。"),
-    ("hray", "平射", "从一点向右的水平射线。"),
-    ("rect", "矩形", "两点围成矩形。"),
-    ("fib", "斐波", "斐波那契回撤。0 在第二点，1 回到第一点。"),
-    ("text", "文字", "在价格上写标注，回车确认。"),
-    ("measure", "测量", "价格差、百分比和 K 线根数。"),
+    ("cross", "＋", "十字线。拖动平移，滚轮缩放。"),
+    ("select", "▢", "选中画线，拖端点改位置。Delete 删除。"),
+    ("trend", "╱", "趋势线。点起点，再点终点。"),
+    ("ray", "→", "射线。从起点穿过第二点，向一端延伸。"),
+    ("hline", "―", "水平线。锁在价格上。"),
+    ("hray", "⟶", "水平射线。从一点向右延伸。"),
+    ("rect", "▭", "矩形。两点围成。"),
+    ("fib", "φ", "斐波那契回撤。0 在第二点，1 回到第一点。"),
+    ("text", "T", "文字。在价格上写标注，回车确认。"),
+    ("measure", "↔", "测量。价格差、百分比和 K 线根数。"),
 )
 
 
@@ -179,6 +180,9 @@ class WebChart(QWidget):
         if self._view is None:
             return
         self._js(f"if(window.desk) window.desk.resize({self.width()}, {max(self.height(), 1)})")
+
+    def show_time(self, ts_sec: int) -> None:
+        self._js(f"if(window.desk&&window.desk.showTime) window.desk.showTime({int(ts_sec)})")
 
     def set_candles(self, candles: list[Candle], overlays: dict) -> None:
         self._js(f"window.desk.setCandles({json.dumps(_bars(candles))})")
@@ -751,6 +755,12 @@ def _ticks(lo: float, hi: float, count: int = 6) -> list[float]:
     return ticks
 
 
+def _group_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet(f"color:{TOKENS.muted};")
+    return label
+
+
 class ChartPanel(QWidget):
     timeframe_changed = Signal(str)
     hline_clicked = Signal(float)
@@ -776,6 +786,7 @@ class ChartPanel(QWidget):
         self.symbol_label = QLabel("BTCUSDT")
         self.symbol_label.setFont(mono(13, medium=True))
         bar.addWidget(self.symbol_label)
+        bar.addWidget(_group_label("周期"))
         self._tf_buttons: dict[str, QPushButton] = {}
         for tf in TIMEFRAMES:
             button = QPushButton(tf)
@@ -784,7 +795,7 @@ class ChartPanel(QWidget):
             button.clicked.connect(lambda _=False, value=tf: self.timeframe_changed.emit(value))
             self._tf_buttons[tf] = button
             bar.addWidget(button)
-        bar.addSpacing(8)
+        bar.addWidget(_group_label("图"))
         self._view_buttons: dict[str, QPushButton] = {}
         views = QButtonGroup(self)
         views.setExclusive(True)
@@ -797,7 +808,7 @@ class ChartPanel(QWidget):
             views.addButton(button)
             self._view_buttons[key] = button
             bar.addWidget(button)
-        bar.addSpacing(8)
+        bar.addWidget(_group_label("指标"))
         self.ema_btn = QPushButton("EMA")
         self.ema_btn.setObjectName("flat")
         self.ema_btn.setCheckable(True)
@@ -808,11 +819,8 @@ class ChartPanel(QWidget):
         self.vwap_btn.setCheckable(True)
         self.vwap_btn.setChecked(True)
         self.vwap_btn.clicked.connect(self._toggle_vwap)
-        self.hint = QLabel("")
-        self.hint.setStyleSheet("color:#8B939F;")
         bar.addWidget(self.ema_btn)
         bar.addWidget(self.vwap_btn)
-        bar.addWidget(self.hint)
         bar.addStretch(1)
         root.addLayout(bar)
         body = QHBoxLayout()
@@ -996,11 +1004,24 @@ class ChartPanel(QWidget):
             return
         self._tool = name
         self._tool_buttons[name].setChecked(True)
-        tip = next((text for key, _label, text in _TOOLS if key == name), "")
-        self.hint.setText("" if name == "cross" else tip)
         self.pane.set_tool(name)
         if self.web is not None:
             self.web.set_tool(name)
+
+    def focus_time(self, ts_ms: int) -> None:
+        self._set_view("kline")
+        if self._candles:
+            target = int(ts_ms // 1000)
+            index = len(self._candles) - 1
+            for i, candle in enumerate(self._candles):
+                if int(candle.ts // 1000) >= target:
+                    index = i
+                    break
+            self.pane.view_count = min(120, max(len(self._candles), 1))
+            self.pane.view_end = min(len(self._candles), max(self.pane.view_count, index + 15))
+            self.pane.update()
+        if self.web is not None:
+            self.web.show_time(int(ts_ms // 1000))
 
     def set_color(self, color: str) -> None:
         if color not in COLORS:

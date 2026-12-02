@@ -3,9 +3,19 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QPlainTextEdit,
+    QPushButton,
+    QStackedWidget,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from galaxy_cqt.exchanges.symbols import display_symbol
+from galaxy_cqt.shell.tokens import TOKENS
 from galaxy_cqt.ui.formatters import date_text, pnl_color, px, qty, usd
 from galaxy_cqt.ui.panels import _cell, _table
 from galaxy_cqt.ui.theme import mono
@@ -54,36 +64,35 @@ class Blotter(QTabWidget):
         self.logs.setReadOnly(True)
         self.logs.setFont(mono(12))
         self.logs.setMaximumBlockCount(1000)
+        self.order_kind = QComboBox()
+        self.order_kind.addItems(["当前委托", "条件单"])
+        self.order_stack = QStackedWidget()
+        self.order_stack.addWidget(self.orders)
+        self.order_stack.addWidget(self.conditional)
+        self.order_kind.currentIndexChanged.connect(self.order_stack.setCurrentIndex)
+        orders_page = QWidget()
+        orders_layout = QVBoxLayout(orders_page)
+        orders_layout.setContentsMargins(0, 0, 0, 0)
+        orders_layout.setSpacing(0)
+        switch = QHBoxLayout()
+        switch.setContentsMargins(4, 2, 4, 2)
+        switch.addWidget(self.order_kind)
+        switch.addStretch(1)
+        orders_layout.addLayout(switch)
+        orders_layout.addWidget(self.order_stack, 1)
         self.addTab(self.positions, "持仓")
-        self.addTab(self.orders, "当前委托")
-        self.addTab(self.conditional, "条件单")
+        self.addTab(orders_page, "委托")
         self.addTab(self.fills, "成交")
         self.addTab(self.history, "历史")
-        self.addTab(self._placeholder(), "回测")
-        self.addTab(self._placeholder(), "订单流")
-        self.addTab(self.logs, "日志")
         self._order_ids: list[tuple[str, str]] = []
         self._pos_symbols: list[str] = []
-        self.backtest_index = 5
-        self.flow_index = 6
 
-    def _placeholder(self) -> QWidget:
-        return QWidget()
-
-    def set_flow(self, widget: QWidget) -> None:
-        self.removeTab(self.flow_index)
-        self.insertTab(self.flow_index, widget, "订单流")
-
-    def set_backtest(self, widget: QWidget) -> None:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(widget)
-        self.removeTab(self.backtest_index)
-        self.insertTab(self.backtest_index, scroll, "回测")
+    def show_orders(self, conditional: bool) -> None:
+        self.setCurrentIndex(1)
+        self.order_kind.setCurrentIndex(1 if conditional else 0)
 
     def append_log(self, level: str, message: str) -> None:
-        color = "#F0616D" if level == "warning" else "#C5CAD3"
+        color = TOKENS.negative if level == "warning" else TOKENS.text
         self.logs.appendHtml(f"<span style='color:{color}'>{html.escape(message)}</span>")
 
     def set_account(self, snap) -> None:
@@ -92,13 +101,13 @@ class Blotter(QTabWidget):
         self._pos_symbols = [p.symbol for p in rows]
         for i, pos in enumerate(rows):
             side = "多" if pos.side == "long" else "空"
-            color = "#3DDC97" if pos.side == "long" else "#F0616D"
+            color = TOKENS.positive if pos.side == "long" else TOKENS.negative
             _cell(self.positions.table, i, 0, display_symbol(pos.symbol))
             _cell(self.positions.table, i, 1, side, color)
             _cell(self.positions.table, i, 2, qty(pos.qty), right=True)
             _cell(self.positions.table, i, 3, px(pos.entry), right=True)
             _cell(self.positions.table, i, 4, px(pos.mark), right=True)
-            _cell(self.positions.table, i, 5, px(pos.liq), "#F0616D", True)
+            _cell(self.positions.table, i, 5, px(pos.liq), TOKENS.negative, True)
             _cell(self.positions.table, i, 6, usd(pos.upl, signed=True), pnl_color(pos.upl), True)
             _cell(self.positions.table, i, 7, f"{pos.roe * 100:+.2f}%", pnl_color(pos.roe), True)
             _cell(self.positions.table, i, 8, usd(pos.margin), right=True)
@@ -109,8 +118,8 @@ class Blotter(QTabWidget):
         fills = list(reversed(snap.fills[-80:]))
         self.fills.resize(len(fills))
         for i, fill in enumerate(fills):
-            color = "#3DDC97" if fill.side == "buy" else "#F0616D"
-            _cell(self.fills.table, i, 0, date_text(fill.ts), "#8B939F")
+            color = TOKENS.positive if fill.side == "buy" else TOKENS.negative
+            _cell(self.fills.table, i, 0, date_text(fill.ts), TOKENS.muted)
             _cell(self.fills.table, i, 1, display_symbol(fill.symbol))
             _cell(self.fills.table, i, 2, "买" if fill.side == "buy" else "卖", color)
             _cell(self.fills.table, i, 3, px(fill.price), color, True)
@@ -121,9 +130,9 @@ class Blotter(QTabWidget):
         closed = list(reversed(snap.closed[-80:]))
         self.history.resize(len(closed))
         for i, trade in enumerate(closed):
-            color = "#3DDC97" if trade.side == "long" else "#F0616D"
-            _cell(self.history.table, i, 0, date_text(trade.opened_ts), "#8B939F")
-            _cell(self.history.table, i, 1, date_text(trade.closed_ts), "#8B939F")
+            color = TOKENS.positive if trade.side == "long" else TOKENS.negative
+            _cell(self.history.table, i, 0, date_text(trade.opened_ts), TOKENS.muted)
+            _cell(self.history.table, i, 1, date_text(trade.closed_ts), TOKENS.muted)
             _cell(self.history.table, i, 2, display_symbol(trade.symbol))
             _cell(self.history.table, i, 3, "多" if trade.side == "long" else "空", color)
             _cell(self.history.table, i, 4, qty(trade.qty), right=True)
@@ -138,8 +147,8 @@ class Blotter(QTabWidget):
         if not conditional:
             self._order_ids = [(o.id, o.symbol) for o in orders]
         for i, order in enumerate(orders):
-            color = "#3DDC97" if order.side == "buy" else "#F0616D"
-            _cell(page.table, i, 0, date_text(order.created_ts), "#8B939F")
+            color = TOKENS.positive if order.side == "buy" else TOKENS.negative
+            _cell(page.table, i, 0, date_text(order.created_ts), TOKENS.muted)
             _cell(page.table, i, 1, display_symbol(order.symbol))
             _cell(page.table, i, 2, "买" if order.side == "buy" else "卖", color)
             _cell(page.table, i, 3, order.type)

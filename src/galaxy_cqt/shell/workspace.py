@@ -30,9 +30,9 @@ def _panels(**visible: bool) -> dict[str, bool]:
 def preset_workspaces() -> list[Workspace]:
     return [
         Workspace("market", "总览", _panels(watch=True, ticket=True, account=True, blotter=True, context=False), "kline"),
-        Workspace("orderflow", "订单流", _panels(watch=True, ticket=False, account=False, blotter=True, context=True), "footprint"),
+        Workspace("orderflow", "订单流", _panels(watch=True, ticket=False, account=False, blotter=True, context=False), "footprint"),
         Workspace("scalping", "短线", _panels(watch=False, ticket=True, account=False, blotter=False, context=False), "kline"),
-        Workspace("quant", "研究", _panels(watch=False, ticket=False, account=False, blotter=True, context=True), "kline"),
+        Workspace("quant", "研究", _panels(watch=False, ticket=False, account=False, blotter=True, context=False), "kline"),
         Workspace("portfolio", "持仓", _panels(watch=True, ticket=False, account=True, blotter=True, context=False), "kline"),
     ]
 
