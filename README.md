@@ -1,6 +1,6 @@
 # Galaxy CryptoQuantandTrading Terminal
 
-缩写 GalaxyCQT Terminal。窗口标题是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台，给看盘、模拟下单和回测用。
+缩写 GalaxyCQT Terminal。简称_缩写是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台，给看盘、模拟下单和回测用。
 
 演示和模拟在本机撮合，不需要 API 密钥。实盘默认关闭，武装后才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
 
