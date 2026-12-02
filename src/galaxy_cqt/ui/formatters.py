@@ -6,13 +6,14 @@ from zoneinfo import ZoneInfo
 
 from galaxy_cqt.core.models import now_ms
 from galaxy_cqt.exchanges.symbols import display_symbol
+from galaxy_cqt.shell.tokens import TOKENS
 
 HK = ZoneInfo("Asia/Hong_Kong")
 
-GREEN = "#3DDC97"
-RED = "#F0616D"
-TEXT = "#E6E8EB"
-MUTED = "#8B939F"
+GREEN = TOKENS.positive
+RED = TOKENS.negative
+TEXT = TOKENS.text
+MUTED = TOKENS.muted
 
 
 def px(value: float | None) -> str:

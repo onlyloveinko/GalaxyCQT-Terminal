@@ -808,7 +808,7 @@ class ChartPanel(QWidget):
         self.vwap_btn.setCheckable(True)
         self.vwap_btn.setChecked(True)
         self.vwap_btn.clicked.connect(self._toggle_vwap)
-        self.hint = QLabel(_TOOLS[0][2])
+        self.hint = QLabel("")
         self.hint.setStyleSheet("color:#8B939F;")
         bar.addWidget(self.ema_btn)
         bar.addWidget(self.vwap_btn)
@@ -997,7 +997,7 @@ class ChartPanel(QWidget):
         self._tool = name
         self._tool_buttons[name].setChecked(True)
         tip = next((text for key, _label, text in _TOOLS if key == name), "")
-        self.hint.setText(tip)
+        self.hint.setText("" if name == "cross" else tip)
         self.pane.set_tool(name)
         if self.web is not None:
             self.web.set_tool(name)

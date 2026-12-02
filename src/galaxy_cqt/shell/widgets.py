@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QCompleter,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -42,6 +43,7 @@ class HeaderBar(QWidget):
         self.search.setFont(mono(12))
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self._submit)
+        self.search.textChanged.connect(lambda _text: self.set_error(""))
         self.link = QComboBox()
         self.link.setFont(mono(11))
         for group, label in (("off", "联动 关"), ("A", "联动 A"), ("B", "联动 B"), ("C", "联动 C")):
@@ -50,6 +52,16 @@ class HeaderBar(QWidget):
         layout.addWidget(mark)
         layout.addWidget(self.search, 1)
         layout.addWidget(self.link)
+
+    def set_symbols(self, symbols: list[str]) -> None:
+        completer = QCompleter(symbols, self)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.search.setCompleter(completer)
+
+    def set_error(self, text: str) -> None:
+        self.search.setToolTip(text)
+        self.search.setStyleSheet(f"border:1px solid {TOKENS.negative};" if text else "")
 
     def set_link_group(self, group: str) -> None:
         index = max(0, self.link.findData(group if group in GROUPS else "off"))

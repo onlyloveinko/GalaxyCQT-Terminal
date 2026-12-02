@@ -27,7 +27,7 @@ from galaxy_cqt.ui.flow import FlowBoard, ProfileStrip
 from galaxy_cqt.ui.formatters import clock_text
 from galaxy_cqt.ui.panels import AccountPanel, BookLadder, OrderTicket, TickerBar, TradesTape, Watchlist
 from galaxy_cqt.ui.session import Session
-from galaxy_cqt.ui.theme import mono
+from galaxy_cqt.ui.theme import LINE, PANEL, mono
 
 
 class MainWindow(QMainWindow):
@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
 
     def _build_chrome(self) -> None:
         self.ticker = TickerBar()
-        self.ticker.setStyleSheet("background:#111418; border-bottom:1px solid #2A2F38;")
+        self.ticker.setStyleSheet(f"background:{PANEL}; border-bottom:1px solid {LINE};")
         self.chart = ChartPanel()
         self.book = BookLadder()
         self.tape = TradesTape()
@@ -127,6 +127,8 @@ class MainWindow(QMainWindow):
         self.context_dock = self.docks.register("context", "上下文", self.context, Qt.DockWidgetArea.RightDockWidgetArea)
         self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.blotter, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.inner.splitDockWidget(self.ticket_dock, self.account_dock, Qt.Orientation.Vertical)
+        self.inner.tabifyDockWidget(self.account_dock, self.context_dock)
+        self.account_dock.raise_()
         self.watch.setMinimumWidth(220)
         self.ticket.setMinimumWidth(300)
         self.blotter.setMinimumHeight(160)
@@ -320,6 +322,7 @@ class MainWindow(QMainWindow):
         for panel_id, title in self._panel_actions.items():
             self.commands.add(f"panel.{panel_id}", f"显示{title.text()}", lambda pid=panel_id: self._show_panel(pid))
         self.commands.add("focus.search", "搜索品种", self.header.search.setFocus)
+        self.header.set_symbols([display_symbol(symbol) for symbol in cfg.watchlist])
         if not cfg.window_state:
             self._apply_workspace(cfg.workspace_id if cfg.workspace_id in self.workspace_book.items else "market", persist=False)
         self._sync_context()
@@ -384,7 +387,9 @@ class MainWindow(QMainWindow):
     def _search_symbol(self, text: str) -> None:
         symbol = parse_symbol(text)
         if not symbol:
+            self.header.set_error("无法识别这个合约")
             return
+        self.header.set_error("")
         self.links.publish_symbol("header", symbol)
         self._select_symbol(symbol)
         self.header.search.clear()
@@ -460,6 +465,7 @@ class MainWindow(QMainWindow):
 
     def _on_quotes(self, quotes: dict) -> None:
         self.watch.set_quotes(self.session.cfg.watchlist, quotes, self.session.symbol)
+        self.header.set_symbols([display_symbol(symbol) for symbol in self.session.cfg.watchlist])
 
     def _on_ticker(self, ticker) -> None:
         self.ticker.set_ticker(self.session.symbol, ticker)
@@ -549,8 +555,18 @@ class MainWindow(QMainWindow):
         if order.status == "rejected":
             self.ticket.set_error(order.reason or "委托被拒绝")
             return
-        self.ticket.set_error("")
-        self.blotter.setCurrentIndex(2 if req.type in ("stop", "stop_limit") else 1)
+        side = "买入" if order.side == "buy" else "卖出"
+        name = display_symbol(order.symbol)
+        if order.status == "filled":
+            price = f" @ {order.avg_price:,.2f}" if order.avg_price else ""
+            self.ticket.set_notice(f"已成交 {side} {order.filled_qty:g} {name}{price}")
+            self.blotter.setCurrentIndex(0)
+        elif order.status == "untriggered":
+            self.ticket.set_notice(f"条件单已提交 {side} {order.qty:g} {name}")
+            self.blotter.setCurrentIndex(2)
+        else:
+            self.ticket.set_notice(f"已挂单 {side} {order.qty:g} {name}")
+            self.blotter.setCurrentIndex(1)
 
     def _leverage(self, leverage: float) -> None:
         self.session.cfg.leverage = leverage

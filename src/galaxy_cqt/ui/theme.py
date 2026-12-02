@@ -108,7 +108,7 @@ QTableWidget, QTableView {{
   background: {PANEL};
   alternate-background-color: #13171C;
   gridline-color: #1E232B;
-  selection-background-color: #241E12;
+  selection-background-color: {TOKENS.selection};
   selection-color: {TEXT};
   border: none;
   outline: none;
@@ -127,7 +127,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{
   color: {TEXT};
   border: 1px solid {LINE};
   padding: 2px 6px;
-  selection-background-color: #3A3118;
+  selection-background-color: {TOKENS.selection};
   min-height: 18px;
 }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
@@ -140,7 +140,7 @@ QComboBox::drop-down {{
 QComboBox QAbstractItemView {{
   background: {PANEL};
   border: 1px solid {LINE};
-  selection-background-color: #241E12;
+  selection-background-color: {TOKENS.selection};
 }}
 QPushButton {{
   background: {RAISED};

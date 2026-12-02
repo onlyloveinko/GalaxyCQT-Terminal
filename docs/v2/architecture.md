@@ -43,7 +43,7 @@ GalaxyCQT 先做成可靠的 Crypto 微观结构研究终端，再扩展成多�
 
 ## 工作区
 
-预设五套：Market Overview、Order Flow、Scalping、Quant Research、Portfolio。Order Flow 打开足迹图。保存会记下面板显隐、图表模式和停靠状态。默认会回到预设。
+预设五套：总览、订单流、短线、研究、持仓。订单流打开足迹图。总览里上下文和账户叠在同一个标签，避免再占一列。保存会记下面板显隐、图表模式和停靠状态。默认会回到预设。
 
 ## 联动
 

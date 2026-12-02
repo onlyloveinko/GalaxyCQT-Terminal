@@ -28,7 +28,7 @@ def test_tokens_match_the_v2_palette():
 
 def test_workspace_presets_cover_the_five_desks():
     names = [item.name for item in preset_workspaces()]
-    assert names == ["Market Overview", "Order Flow", "Scalping", "Quant Research", "Portfolio"]
+    assert names == ["总览", "订单流", "短线", "研究", "持仓"]
     book = WorkspaceBook()
     assert book.get("orderflow").chart_view == "footprint"
     assert book.get("scalping").panels["ticket"] is True
@@ -46,7 +46,7 @@ def test_workspace_save_rename_and_reset():
     assert restored.get("market").panels["watch"] is False
     reset = restored.reset("market")
     assert reset is not None
-    assert reset.name == "Market Overview"
+    assert reset.name == "总览"
     assert reset.state == ""
     assert reset.panels["watch"] is True
 
