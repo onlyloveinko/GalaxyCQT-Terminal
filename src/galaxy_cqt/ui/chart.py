@@ -83,6 +83,7 @@ class ChartBridge(QObject):
     clicked = Signal(float)
     drawings = Signal(str)
     tool = Signal(str)
+    crosshair = Signal(int, float)
 
     @Slot()
     def onReady(self) -> None:
@@ -100,12 +101,17 @@ class ChartBridge(QObject):
     def onTool(self, name: str) -> None:
         self.tool.emit(name)
 
+    @Slot(int, float)
+    def onCrosshair(self, time: int, price: float) -> None:
+        self.crosshair.emit(int(time), float(price))
+
 
 class WebChart(QWidget):
     failed = Signal(str)
     clicked = Signal(float)
     drawings_changed = Signal(list)
     tool_changed = Signal(str)
+    crosshair_moved = Signal(int, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -131,6 +137,7 @@ class WebChart(QWidget):
         self._bridge.clicked.connect(self.clicked)
         self._bridge.drawings.connect(self._on_drawings)
         self._bridge.tool.connect(self.tool_changed)
+        self._bridge.crosshair.connect(self.crosshair_moved)
         channel = QWebChannel(self._view.page())
         channel.registerObject("bridge", self._bridge)
         self._view.page().setWebChannel(channel)
@@ -238,6 +245,7 @@ class CandlePane(QWidget):
 
     clicked = Signal(float)
     drawings_changed = Signal(list)
+    crosshair = Signal(int, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -407,6 +415,11 @@ class CandlePane(QWidget):
                 self.view_end = max(self.view_count, min(len(self.candles), self._drag_end - bars))
         elif self._draft is not None:
             self._hover = self._point_at(x, y)
+        if self._cross_i is not None:
+            price = self._price_at(y)
+            rows = self._window()
+            if price and 0 <= self._cross_i < len(rows):
+                self.crosshair.emit(int(rows[self._cross_i].ts // 1000), float(price))
         self.update()
 
     def keyPressEvent(self, event) -> None:
@@ -742,6 +755,7 @@ class ChartPanel(QWidget):
     timeframe_changed = Signal(str)
     hline_clicked = Signal(float)
     drawings_changed = Signal(list)
+    crosshair_moved = Signal(int, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -859,6 +873,7 @@ class ChartPanel(QWidget):
         self.pane = CandlePane()
         self.pane.clicked.connect(self.hline_clicked)
         self.pane.drawings_changed.connect(self._from_pane)
+        self.pane.crosshair.connect(self.crosshair_moved)
         self.web: WebChart | None = None
         self.stack.addWidget(self.pane)
         self.flow = FlowChart()
@@ -872,6 +887,7 @@ class ChartPanel(QWidget):
             self.web.clicked.connect(self.hline_clicked)
             self.web.drawings_changed.connect(self._from_web)
             self.web.tool_changed.connect(self.set_tool)
+            self.web.crosshair_moved.connect(self.crosshair_moved)
             self.stack.addWidget(self.web)
             self._engine = "web"
             self.stack.setCurrentWidget(self.web)

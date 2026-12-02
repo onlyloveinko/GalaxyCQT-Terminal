@@ -6,6 +6,8 @@ from pathlib import Path
 
 from galaxy_cqt.core.risk import RiskLimits
 from galaxy_cqt.paths import app_data_dir
+from galaxy_cqt.shell.links import GROUPS
+from galaxy_cqt.shell.workspace import clean_saved
 from galaxy_cqt.ui.drawings import clean_book
 
 DEFAULT_WATCHLIST = [
@@ -41,6 +43,9 @@ class AppConfig:
     show_position_lines: bool = True
     chart_engine: str = "web"  # web / qt
     drawings: dict = field(default_factory=dict)
+    workspace_id: str = "market"
+    workspaces: dict = field(default_factory=dict)
+    link_group: str = "A"
 
     def to_dict(self) -> dict:
         raw = asdict(self)
@@ -82,4 +87,9 @@ class AppConfig:
         if data["chart_engine"] not in ("web", "qt"):
             data["chart_engine"] = "web"
         data["drawings"] = clean_book(data.get("drawings"))
+        data["workspaces"] = clean_saved(data.get("workspaces"))
+        if not isinstance(data.get("workspace_id"), str) or not data["workspace_id"].strip():
+            data["workspace_id"] = "market"
+        if data.get("link_group") not in GROUPS:
+            data["link_group"] = "A"
         return cls(**data)

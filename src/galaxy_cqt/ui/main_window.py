@@ -7,11 +7,18 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QMainWindow, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QInputDialog, QLabel, QMainWindow, QSplitter, QVBoxLayout, QWidget
 
-from galaxy_cqt.core.models import OrderRequest
+from galaxy_cqt.core.models import OrderRequest, now_ms
 from galaxy_cqt.exchanges.paper import PaperBroker
 from galaxy_cqt.exchanges.symbols import VENUES, display_symbol
+from galaxy_cqt.shell.commands import CommandRegistry
+from galaxy_cqt.shell.docks import DockRegistry
+from galaxy_cqt.shell.links import LinkBus
+from galaxy_cqt.shell.search import parse_symbol
+from galaxy_cqt.shell.status import describe_status
+from galaxy_cqt.shell.widgets import CommandPalette, HeaderBar, StatusStrip, WorkspaceBar
+from galaxy_cqt.shell.workspace import WorkspaceBook
 from galaxy_cqt.ui.backtest_panel import BacktestPanel
 from galaxy_cqt.ui.blotter import Blotter
 from galaxy_cqt.ui.chart import ChartPanel
@@ -35,6 +42,7 @@ class MainWindow(QMainWindow):
         self._build_docks()
         self._build_menu()
         self._wire()
+        self._install_shell()
         self._apply_config_view()
         self._restore()
         self.session.publish()
@@ -71,24 +79,28 @@ class MainWindow(QMainWindow):
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setDockNestingEnabled(True)
         self.inner.setCentralWidget(center)
+        self.header = HeaderBar()
+        self.nav = WorkspaceBar()
+        self.context = QLabel("上下文")
+        self.context.setFont(mono(12))
+        self.context.setContentsMargins(8, 6, 8, 6)
+        self.context.setWordWrap(True)
         shell = QWidget()
         layout = QVBoxLayout(shell)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.addWidget(self.header)
+        layout.addWidget(self.nav)
         layout.addWidget(self.ticker)
         layout.addWidget(self.inner, 1)
         self.setCentralWidget(shell)
-        self.conn = QLabel("连接中")
-        self.venue_label = QLabel("")
-        self.mode_label = QLabel("演示")
-        self.clock = QLabel("")
-        for label in (self.conn, self.venue_label, self.mode_label, self.clock):
-            label.setFont(mono(12))
+        self.status_strip = StatusStrip()
+        self.conn = self.status_strip.connection
+        self.venue_label = self.status_strip.source
+        self.mode_label = self.status_strip.mode
+        self.clock = self.status_strip.clock
         bar = self.statusBar()
-        bar.addWidget(self.conn)
-        bar.addWidget(self.venue_label)
-        bar.addWidget(self.mode_label)
-        bar.addPermanentWidget(self.clock)
+        bar.addWidget(self.status_strip, 1)
         self._clock_timer = QTimer(self)
         self._clock_timer.setInterval(1000)
         self._clock_timer.timeout.connect(self._tick_clock)
@@ -108,10 +120,12 @@ class MainWindow(QMainWindow):
         return dock
 
     def _build_docks(self) -> None:
-        self.watch_dock = self._dock("自选", self.watch, Qt.DockWidgetArea.LeftDockWidgetArea, "watch")
-        self.ticket_dock = self._dock("委托", self.ticket, Qt.DockWidgetArea.RightDockWidgetArea, "ticket")
-        self.account_dock = self._dock("账户", self.account, Qt.DockWidgetArea.RightDockWidgetArea, "account")
-        self.blotter_dock = self._dock("成交与持仓", self.blotter, Qt.DockWidgetArea.BottomDockWidgetArea, "blotter")
+        self.docks = DockRegistry(self.inner)
+        self.watch_dock = self.docks.register("watch", "自选", self.watch, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.ticket_dock = self.docks.register("ticket", "委托", self.ticket, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.account_dock = self.docks.register("account", "账户", self.account, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.context_dock = self.docks.register("context", "上下文", self.context, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.blotter, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.inner.splitDockWidget(self.ticket_dock, self.account_dock, Qt.Orientation.Vertical)
         self.watch.setMinimumWidth(220)
         self.ticket.setMinimumWidth(300)
@@ -182,6 +196,19 @@ class MainWindow(QMainWindow):
         self.pos_lines.setCheckable(True)
         self.pos_lines.toggled.connect(self._toggle_pos_lines)
         view.addAction(self.pos_lines)
+        panels = view.addMenu("面板")
+        self._panel_actions = {}
+        for panel_id, title in (("watch", "自选"), ("ticket", "委托"), ("account", "账户"), ("blotter", "成交与持仓"), ("context", "上下文")):
+            action = QAction(title, self)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.triggered.connect(lambda checked=False, pid=panel_id: self.docks.set_visible(pid, checked))
+            panels.addAction(action)
+            self._panel_actions[panel_id] = action
+        command = QAction("命令", self)
+        command.setShortcut(QKeySequence("Ctrl+K"))
+        command.triggered.connect(self._palette)
+        view.addAction(command)
 
         strat = self.menuBar().addMenu("策略")
         edit = QAction("编辑策略", self)
@@ -228,6 +255,7 @@ class MainWindow(QMainWindow):
         self.account.cancel_all.connect(self._cancel_all)
         self.blotter.cancel_order.connect(self._cancel)
         self.blotter.close_symbol.connect(self._flatten)
+        self.chart.crosshair_moved.connect(self._on_crosshair)
 
     def _apply_config_view(self) -> None:
         cfg = self.session.cfg
@@ -270,19 +298,150 @@ class MainWindow(QMainWindow):
             venue.setChecked(True)
         self._chrome()
 
-    def _chrome(self) -> None:
-        self.venue_label.setText(VENUES.get(self.session.cfg.venue, {}).get("label", ""))
-        label = self.session._mode_label()
-        self.mode_label.setText(label)
-        if self.session.mode == "live":
-            self.mode_label.setStyleSheet("color:#F0616D;")
-        elif self.session.mode == "paper":
-            self.mode_label.setStyleSheet("color:#C5CAD3;")
+    def _install_shell(self) -> None:
+        cfg = self.session.cfg
+        self.workspace_book = WorkspaceBook(cfg.workspaces)
+        self.links = LinkBus()
+        for panel_id in ("chart", "watch", "context", "header"):
+            self.links.bind(panel_id, cfg.link_group)
+        self.header.set_link_group(cfg.link_group)
+        self.header.symbol_chosen.connect(self._search_symbol)
+        self.header.link_changed.connect(self._set_link_group)
+        self.nav.workspace_changed.connect(lambda workspace_id: self._apply_workspace(workspace_id))
+        self.nav.save_requested.connect(self._save_workspace)
+        self.nav.rename_requested.connect(self._rename_workspace)
+        self.nav.reset_requested.connect(self._reset_workspace)
+        self._fill_workspace_picker()
+        self.commands = CommandRegistry()
+        for item in self.workspace_book.ordered():
+            self.commands.add(f"workspace.{item.id}", f"工作区：{item.name}", lambda wid=item.id: self._apply_workspace(wid))
+        for label, mode in (("演示", "demo"), ("模拟", "paper"), ("实盘", "live")):
+            self.commands.add(f"mode.{mode}", f"切换到{label}", lambda value=mode: self._set_mode(value))
+        for panel_id, title in self._panel_actions.items():
+            self.commands.add(f"panel.{panel_id}", f"显示{title.text()}", lambda pid=panel_id: self._show_panel(pid))
+        self.commands.add("focus.search", "搜索品种", self.header.search.setFocus)
+        if not cfg.window_state:
+            self._apply_workspace(cfg.workspace_id if cfg.workspace_id in self.workspace_book.items else "market", persist=False)
+        self._sync_context()
+
+    def _fill_workspace_picker(self) -> None:
+        current = self.session.cfg.workspace_id
+        if current not in self.workspace_book.items:
+            current = "market"
+        self.nav.set_items([(item.id, item.name) for item in self.workspace_book.ordered()], current)
+
+    def _apply_workspace(self, workspace_id: str, persist: bool = True) -> None:
+        item = self.workspace_book.get(workspace_id)
+        if item.state:
+            try:
+                self.inner.restoreState(QByteArray.fromHex(item.state.encode("ascii")))
+            except ValueError:
+                self.docks.apply_visibility(item.panels)
         else:
-            self.mode_label.setStyleSheet("color:#D4A017;")
-        self._on_connection(self._conn_text.split(" · ")[0])
+            self.docks.apply_visibility(item.panels)
+        self.chart._set_view(item.chart_view)
+        self.session.cfg.workspace_id = item.id
+        self._fill_workspace_picker()
+        self._sync_panel_checks()
+        self._sync_context()
+        if persist:
+            self.session.cfg.save()
+
+    def _save_workspace(self) -> None:
+        workspace_id = self.session.cfg.workspace_id
+        state = bytes(self.inner.saveState().toHex()).decode("ascii")
+        self.workspace_book.save_layout(workspace_id, self.docks.visibility(), state, self.chart._view)
+        self.session.cfg.workspaces = self.workspace_book.export()
+        self.session.cfg.save()
+
+    def _rename_workspace(self) -> None:
+        item = self.workspace_book.get(self.session.cfg.workspace_id)
+        name, ok = QInputDialog.getText(self, "重命名工作区", "名称", text=item.name)
+        if not ok:
+            return
+        self.workspace_book.rename(item.id, name)
+        self.session.cfg.workspaces = self.workspace_book.export()
+        self.session.cfg.save()
+        self._fill_workspace_picker()
+
+    def _reset_workspace(self) -> None:
+        item = self.workspace_book.reset(self.session.cfg.workspace_id)
+        if item is None:
+            return
+        self.session.cfg.workspaces = self.workspace_book.export()
+        self._apply_workspace(item.id)
+
+    def _show_panel(self, panel_id: str) -> None:
+        self.docks.set_visible(panel_id, True)
+        action = self._panel_actions.get(panel_id)
+        if action is not None:
+            action.setChecked(True)
+
+    def _sync_panel_checks(self) -> None:
+        for panel_id, action in self._panel_actions.items():
+            action.setChecked(self.docks.visible(panel_id))
+
+    def _search_symbol(self, text: str) -> None:
+        symbol = parse_symbol(text)
+        if not symbol:
+            return
+        self.links.publish_symbol("header", symbol)
+        self._select_symbol(symbol)
+        self.header.search.clear()
+
+    def _set_link_group(self, group: str) -> None:
+        for panel_id in ("chart", "watch", "context", "header"):
+            self.links.bind(panel_id, group)
+        self.session.cfg.link_group = self.links.group_of("chart")
+        self.session.cfg.save()
+        self._sync_context()
+
+    def _on_crosshair(self, time: int, price: float) -> None:
+        self.links.publish_crosshair("chart", time, price)
+        self._sync_context()
+
+    def _sync_context(self) -> None:
+        group = self.links.group_of("chart")
+        cross = self.links.crosshair(group)
+        lines = [
+            display_symbol(self.session.symbol),
+            self.session.timeframe,
+            f"联动 {group if group != 'off' else '关'}",
+        ]
+        if cross is not None:
+            lines.append(f"十字线 {cross.price:.1f}")
+        self.context.setText("  ".join(lines))
+        self.docks.set_status("context", self.session.timeframe)
+
+    def _palette(self) -> None:
+        CommandPalette(self.commands.all(), self).exec()
+
+    def _chrome(self) -> None:
+        self._refresh_status()
 
     def _tick_clock(self) -> None:
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
+        quote = self.session.quotes_map.get(self.session.symbol)
+        age = None
+        if quote is not None and quote.ts:
+            age = max(0, now_ms() - int(quote.ts))
+        account = "账户 —"
+        if self._snap is not None:
+            account = f"权益 {self._snap.equity:,.2f} USDT"
+        venue = VENUES.get(self.session.cfg.venue, {}).get("label", "—")
+        source = "样本回放" if self.session.replaying else venue
+        status = describe_status(
+            connection=self._conn_text,
+            source=source,
+            mode=self.session._mode_label(),
+            account=account,
+            connected=self.session.connected,
+            replaying=self.session.replaying,
+            age_ms=age,
+        )
+        self.status_strip.apply(status)
         self.clock.setText(clock_text() + " HKT")
 
     def _refresh_flow(self) -> None:
@@ -297,14 +456,7 @@ class MainWindow(QMainWindow):
         if self.session.mode == "live" and self.session.cfg.sandbox:
             extra = " · 行情为主网"
         self._conn_text = base + extra
-        self.conn.setText(self._conn_text)
-        if base == "已连接":
-            color = "#3DDC97"
-        elif "回放" in base:
-            color = "#D4A017"
-        else:
-            color = "#8B939F"
-        self.conn.setStyleSheet(f"color:{color};")
+        self._refresh_status()
 
     def _on_quotes(self, quotes: dict) -> None:
         self.watch.set_quotes(self.session.cfg.watchlist, quotes, self.session.symbol)
@@ -313,6 +465,7 @@ class MainWindow(QMainWindow):
         self.ticker.set_ticker(self.session.symbol, ticker)
         self.book.set_book(self.session._book, ticker.last if ticker else 0)
         self.ticket.set_market(ticker, self._snap, self.session.cfg.leverage, self.session.cfg.margin_mode)
+        self._refresh_status()
 
     def _on_book(self, book) -> None:
         last = 0.0
@@ -328,6 +481,7 @@ class MainWindow(QMainWindow):
         quote = self.session.quotes_map.get(self.session.symbol)
         self.ticket.set_market(quote, snap, self.session.cfg.leverage, self.session.cfg.margin_mode)
         self._price_lines()
+        self._refresh_status()
 
     def _price_lines(self) -> None:
         lines = []
@@ -350,6 +504,8 @@ class MainWindow(QMainWindow):
         self.tape.set_trades([])
         self.book.set_book(None, 0)
         self._price_lines()
+        self.links.publish_symbol("watch", symbol)
+        self._sync_context()
 
     def _add_symbol(self, symbol: str) -> None:
         self.session.add_watch(symbol)
@@ -358,6 +514,8 @@ class MainWindow(QMainWindow):
     def _timeframe(self, tf: str) -> None:
         self.chart.set_timeframe(tf)
         self.session.set_timeframe(tf)
+        self.links.publish_timeframe("chart", tf)
+        self._sync_context()
 
     def _save_drawings(self, rows: list) -> None:
         symbol = self.session.symbol

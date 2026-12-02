@@ -1,0 +1,192 @@
+"""顶栏、导航、命令面板和状态栏。它们只显示 shell 模块算出的结果。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from galaxy_cqt.shell.commands import Command, filter_commands
+from galaxy_cqt.shell.links import GROUPS
+from galaxy_cqt.shell.status import DeskStatus
+from galaxy_cqt.shell.tokens import TOKENS
+from galaxy_cqt.ui.theme import mono
+
+
+class HeaderBar(QWidget):
+    """全局顶栏：品种搜索和联动组。"""
+
+    symbol_chosen = Signal(str)
+    link_changed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(28)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(8)
+        mark = QLabel("GalaxyCQT")
+        mark.setFont(mono(12, medium=True))
+        mark.setStyleSheet(f"color:{TOKENS.accent};")
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索品种，例如 BTCUSDT")
+        self.search.setFont(mono(12))
+        self.search.setClearButtonEnabled(True)
+        self.search.returnPressed.connect(self._submit)
+        self.link = QComboBox()
+        self.link.setFont(mono(11))
+        for group, label in (("off", "联动 关"), ("A", "联动 A"), ("B", "联动 B"), ("C", "联动 C")):
+            self.link.addItem(label, group)
+        self.link.currentIndexChanged.connect(self._link)
+        layout.addWidget(mark)
+        layout.addWidget(self.search, 1)
+        layout.addWidget(self.link)
+
+    def set_link_group(self, group: str) -> None:
+        index = max(0, self.link.findData(group if group in GROUPS else "off"))
+        blocked = self.link.blockSignals(True)
+        self.link.setCurrentIndex(index)
+        self.link.blockSignals(blocked)
+
+    def _submit(self) -> None:
+        text = self.search.text().strip()
+        if text:
+            self.symbol_chosen.emit(text)
+
+    def _link(self) -> None:
+        self.link_changed.emit(str(self.link.currentData()))
+
+
+class WorkspaceBar(QWidget):
+    """导航：切换、保存、重命名、恢复默认工作区。"""
+
+    workspace_changed = Signal(str)
+    save_requested = Signal()
+    rename_requested = Signal()
+    reset_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(28)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setSpacing(6)
+        label = QLabel("工作区")
+        label.setStyleSheet(f"color:{TOKENS.muted};")
+        self.picker = QComboBox()
+        self.picker.setFont(mono(11))
+        self.picker.setMinimumWidth(180)
+        self.picker.currentIndexChanged.connect(self._changed)
+        self.save_button = QPushButton("保存")
+        self.rename_button = QPushButton("重命名")
+        self.reset_button = QPushButton("默认")
+        self.save_button.setObjectName("flat")
+        self.rename_button.setObjectName("flat")
+        self.reset_button.setObjectName("flat")
+        self.save_button.clicked.connect(self.save_requested.emit)
+        self.rename_button.clicked.connect(self.rename_requested.emit)
+        self.reset_button.clicked.connect(self.reset_requested.emit)
+        layout.addWidget(label)
+        layout.addWidget(self.picker)
+        layout.addWidget(self.save_button)
+        layout.addWidget(self.rename_button)
+        layout.addWidget(self.reset_button)
+        layout.addStretch(1)
+
+    def set_items(self, items: list[tuple[str, str]], current: str) -> None:
+        blocked = self.picker.blockSignals(True)
+        self.picker.clear()
+        for workspace_id, name in items:
+            self.picker.addItem(name, workspace_id)
+        index = max(0, self.picker.findData(current))
+        self.picker.setCurrentIndex(index)
+        self.picker.blockSignals(blocked)
+
+    def _changed(self) -> None:
+        workspace_id = self.picker.currentData()
+        if workspace_id:
+            self.workspace_changed.emit(str(workspace_id))
+
+
+class CommandPalette(QDialog):
+    def __init__(self, commands: list[Command], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("命令")
+        self.resize(420, 320)
+        self._commands = commands
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("输入命令")
+        self.query.setFont(mono(12))
+        self.list = QListWidget()
+        self.list.setFont(mono(12))
+        layout.addWidget(self.query)
+        layout.addWidget(self.list, 1)
+        self.query.textChanged.connect(self._refill)
+        self.query.returnPressed.connect(self._run_current)
+        self.list.itemActivated.connect(lambda _item: self._run_current())
+        self._refill()
+
+    def _refill(self) -> None:
+        self.list.clear()
+        for command in filter_commands(self._commands, self.query.text()):
+            self.list.addItem(command.title)
+            self.list.item(self.list.count() - 1).setData(Qt.ItemDataRole.UserRole, command.id)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+
+    def _run_current(self) -> None:
+        item = self.list.currentItem()
+        if item is None:
+            return
+        command_id = item.data(Qt.ItemDataRole.UserRole)
+        command = next((row for row in self._commands if row.id == command_id), None)
+        self.accept()
+        if command is not None:
+            command.run()
+
+
+class StatusStrip(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self.connection = QLabel("连接 连接中")
+        self.source = QLabel("来源 —")
+        self.latency = QLabel("延迟 —")
+        self.quality = QLabel("质量 等待")
+        self.account = QLabel("账户 —")
+        self.mode = QLabel("模式 —")
+        self.clock = QLabel("")
+        for label in (self.connection, self.source, self.latency, self.quality, self.account, self.mode, self.clock):
+            label.setFont(mono(11))
+            layout.addWidget(label)
+        layout.addStretch(1)
+
+    def apply(self, status: DeskStatus) -> None:
+        self.connection.setText(f"连接 {status.connection}")
+        self.source.setText(f"来源 {status.source}")
+        self.latency.setText(status.latency)
+        self.quality.setText(f"质量 {status.quality}")
+        self.account.setText(status.account)
+        self.mode.setText(f"模式 {status.mode}")
+        tone = {
+            "实时": TOKENS.positive,
+            "样本": TOKENS.warning,
+            "延迟": TOKENS.warning,
+            "陈旧": TOKENS.negative,
+            "中断": TOKENS.negative,
+        }.get(status.quality, TOKENS.muted)
+        self.quality.setStyleSheet(f"color:{tone};")
+        self.connection.setStyleSheet(f"color:{tone};")

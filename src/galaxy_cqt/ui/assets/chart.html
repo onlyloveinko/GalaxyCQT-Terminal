@@ -146,10 +146,18 @@
         (vol != null ? " <span class='dim'>Vol</span> <span class='dim'>" + fmt(vol) + "</span>" : "");
     }
 
+    let crossAt = 0;
     chart.subscribeCrosshairMove((param) => {
       if (!param || !param.time || !param.seriesData) return;
       const bar = param.seriesData.get(series);
       if (bar) legend(bar);
+      const now = Date.now();
+      if (!param.point || now - crossAt < 80 || !state.bridge || !state.bridge.onCrosshair) return;
+      const price = series.coordinateToPrice(param.point.y);
+      if (!price) return;
+      crossAt = now;
+      const time = typeof param.time === "number" ? param.time : 0;
+      state.bridge.onCrosshair(time, price);
     });
     chart.subscribeClick((param) => {
       if (!state.armed || state.tool !== "cross" || !param || !param.point) return;

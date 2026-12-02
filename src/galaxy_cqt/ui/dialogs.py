@@ -281,6 +281,7 @@ class ShortcutDialog(QDialog):
         layout.addWidget(QLabel(
             "Ctrl+1…8  底栏页签（持仓、委托、条件单、成交、历史、回测、订单流、日志）\n"
             "Ctrl+Shift+F  一键全平\n"
+            "Ctrl+K  命令面板\n"
             "Ctrl+Shift+L  设置\n"
             "Esc  画线时回到十字线；对话框里则关闭\n"
             "Delete  点在图上时删除选中的画线\n"

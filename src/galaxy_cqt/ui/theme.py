@@ -4,17 +4,19 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 from galaxy_cqt.paths import font_dir
+from galaxy_cqt.shell.tokens import TOKENS
 
-CANVAS = "#0A0C0F"
-PANEL = "#111418"
-RAISED = "#161A20"
-LINE = "#2A2F38"
-AMBER = "#D4A017"
-GREEN = "#3DDC97"
-RED = "#F0616D"
-TEXT = "#E6E8EB"
-MUTED = "#8B939F"
-DIM = "#6B7380"
+CANVAS = TOKENS.canvas
+PANEL = TOKENS.panel
+RAISED = TOKENS.raised
+LINE = TOKENS.line
+AMBER = TOKENS.warning
+GREEN = TOKENS.positive
+RED = TOKENS.negative
+TEXT = TOKENS.text
+MUTED = TOKENS.muted
+DIM = TOKENS.dim
+ACCENT = TOKENS.accent
 
 QSS = f"""
 * {{
@@ -37,7 +39,7 @@ QMenuBar::item {{
 }}
 QMenuBar::item:selected {{
   background: {RAISED};
-  color: {AMBER};
+  color: {ACCENT};
 }}
 QMenu {{
   background: {PANEL};
@@ -48,7 +50,7 @@ QMenu::item {{
   padding: 4px 22px 4px 12px;
 }}
 QMenu::item:selected {{
-  background: #241E12;
+  background: {TOKENS.selection};
   color: {TEXT};
 }}
 QMenu::separator {{
@@ -97,7 +99,7 @@ QTabBar::tab {{
 QTabBar::tab:selected {{
   background: {PANEL};
   color: {TEXT};
-  border-top: 2px solid {AMBER};
+  border-top: 2px solid {ACCENT};
 }}
 QTabBar::tab:!selected {{
   margin-top: 2px;
@@ -129,7 +131,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{
   min-height: 18px;
 }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
-  border: 1px solid {AMBER};
+  border: 1px solid {ACCENT};
 }}
 QComboBox::drop-down {{
   border: none;
@@ -163,8 +165,8 @@ QPushButton#flat {{
   padding: 2px 8px;
 }}
 QPushButton#flat:checked {{
-  color: {AMBER};
-  border-bottom: 2px solid {AMBER};
+  color: {ACCENT};
+  border-bottom: 2px solid {ACCENT};
 }}
 QPushButton#tool {{
   background: transparent;
@@ -178,9 +180,9 @@ QPushButton#tool {{
   font-size: 11px;
 }}
 QPushButton#tool:checked {{
-  color: {AMBER};
+  color: {ACCENT};
   background: {RAISED};
-  border-left: 2px solid {AMBER};
+  border-left: 2px solid {ACCENT};
 }}
 QPushButton#tool:hover {{
   color: {TEXT};
@@ -311,6 +313,6 @@ def apply_theme(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
     palette.setColor(QPalette.ColorRole.Button, QColor(RAISED))
     palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#241E12"))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(TOKENS.selection))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor(TEXT))
     app.setPalette(palette)
