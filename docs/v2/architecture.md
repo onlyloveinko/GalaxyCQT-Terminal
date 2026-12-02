@@ -53,6 +53,16 @@ GalaxyCQT 先做成可靠的 Crypto 微观结构研究终端，再扩展成多�
 
 入口仍是 `galaxy-cqt`。窗口标题仍是 GalaxyCQT Terminal。演示、模拟、实盘、画线、回测和订单流都还在原来的面板里。快捷键 Ctrl+K 打开命令面板。
 
+## 盘面
+
+下面三张图是 2026-12-02 20:43（新加坡时间）连上 OKX 公开行情后拍的。底栏 0.01 BTC 多仓是本机演示成交，没有发到交易所。足迹和 TPO 只覆盖启动后回补到的公开逐笔。
+
+![Market Overview](../images/desk.png)
+
+![Order Flow](../images/footprint.png)
+
+![命令面板](../images/command.png)
+
 ## 还没做
 
 - 图上的 Lightweight Charts 仍用上一版的深色，没有逐像素改成新令牌。
