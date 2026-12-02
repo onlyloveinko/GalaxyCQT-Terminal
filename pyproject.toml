@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "wuyin-desk"
-version = "1.0.0"
-description = "无垠 Desk — USDT 本位永续合约交易台"
+name = "galaxy-cqt"
+version = "1.1.0"
+description = "Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -23,13 +23,13 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
-wuyin-desk = "wuyin_desk.__main__:main"
+galaxy-cqt = "galaxy_cqt.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-wuyin_desk = ["resources/**/*", "ui/assets/**/*"]
+galaxy_cqt = ["resources/**/*", "ui/assets/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

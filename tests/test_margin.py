@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from wuyin_desk.core.margin import cross_liq, isolated_liq, margin_ratio, upl
+from galaxy_cqt.core.margin import cross_liq, isolated_liq, margin_ratio, upl
 
 
 def test_upl_signs():

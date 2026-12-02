@@ -1,10 +1,10 @@
 import numpy as np
 import pytest
 
-from wuyin_desk.backtest.engine import BacktestConfig, run_backtest
-from wuyin_desk.core.models import Candle, FundingPoint
-from wuyin_desk.strategies.ema_cross import EmaCrossSample
-from wuyin_desk.strategies.interface import IStrategy
+from galaxy_cqt.backtest.engine import BacktestConfig, run_backtest
+from galaxy_cqt.core.models import Candle, FundingPoint
+from galaxy_cqt.strategies.ema_cross import EmaCrossSample
+from galaxy_cqt.strategies.interface import IStrategy
 
 
 def _flat(n=40, price=100.0, start=1_700_000_000_000, step=3_600_000):

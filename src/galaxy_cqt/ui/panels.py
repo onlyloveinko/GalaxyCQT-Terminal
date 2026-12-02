@@ -1,0 +1,583 @@
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from galaxy_cqt.core.models import OrderRequest
+from galaxy_cqt.exchanges.symbols import base_asset, display_symbol, parse_user_symbol
+from galaxy_cqt.ui.formatters import change_pct, countdown, funding, pnl_color, px, qty, ratio, usd
+from galaxy_cqt.ui.theme import mono
+
+_UP = "#143028"
+_DN = "#3A1C22"
+
+
+def _table(headers: list[str]) -> QTableWidget:
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(22)
+    table.setShowGrid(False)
+    table.setAlternatingRowColors(True)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    table.horizontalHeader().setStretchLastSection(True)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    table.setFont(mono(12))
+    return table
+
+
+def _book_qty(value: float) -> str:
+    av = abs(value)
+    if av >= 1000:
+        return f"{value:,.1f}"
+    if av >= 10:
+        return f"{value:,.2f}"
+    if av >= 1:
+        return f"{value:,.3f}"
+    return f"{value:.4f}"
+
+
+def _cell(table: QTableWidget, row: int, col: int, text: str, color: str | None = None, right: bool = False) -> None:
+    item = table.item(row, col)
+    if item is None:
+        item = QTableWidgetItem()
+        item.setFont(mono(12))
+        table.setItem(row, col, item)
+    if item.text() != text:
+        item.setText(text)
+    item.setForeground(QColor(color or "#E6E8EB"))
+    item.setTextAlignment((Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft) | Qt.AlignmentFlag.AlignVCenter)
+    item.setBackground(QColor(0, 0, 0, 0))
+
+
+class TickerBar(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(34)
+        self._next = 0
+        self._last = 0.0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 0, 8, 0)
+        row.setSpacing(12)
+        self.symbol = QLabel("BTCUSDT")
+        self.symbol.setFont(mono(14, medium=True))
+        self.last = QLabel("—")
+        self.last.setFont(mono(16, medium=True))
+        self.change = QLabel("—")
+        self.change.setFont(mono(12))
+        self.mark = self._pair("Mark")
+        self.index = self._pair("Index")
+        self.fund = self._pair("Funding")
+        self.count = self._pair("倒计时")
+        self.high = self._pair("24h H")
+        self.low = self._pair("24h L")
+        row.addWidget(self.symbol)
+        row.addWidget(self.last)
+        row.addWidget(self.change)
+        for label in (self.mark, self.index, self.fund, self.count, self.high, self.low):
+            row.addWidget(label[0])
+            row.addWidget(label[1])
+        row.addStretch(1)
+        timer = QTimer(self)
+        timer.setInterval(1000)
+        timer.timeout.connect(self._tick)
+        timer.start()
+
+    def _pair(self, name: str):
+        title = QLabel(name)
+        title.setStyleSheet("color:#8B939F;")
+        value = QLabel("—")
+        value.setFont(mono(12))
+        return title, value
+
+    def set_ticker(self, symbol: str, ticker) -> None:
+        self.symbol.setText(display_symbol(symbol))
+        if ticker is None:
+            return
+        self._next = ticker.next_funding_ts or 0
+        if self._last and ticker.last:
+            self.last.setStyleSheet(f"color:{'#3DDC97' if ticker.last >= self._last else '#F0616D'};")
+        self._last = ticker.last or self._last
+        self.last.setText(px(ticker.last))
+        self.change.setText(change_pct(ticker.change_pct))
+        self.change.setStyleSheet(f"color:{pnl_color(ticker.change_pct)};")
+        self.mark[1].setText(px(ticker.mark))
+        self.index[1].setText(px(ticker.index))
+        self.fund[1].setText(funding(ticker.funding_rate))
+        self.fund[1].setStyleSheet(f"color:{pnl_color(-ticker.funding_rate)};")
+        self.high[1].setText(px(ticker.high_24h))
+        self.low[1].setText(px(ticker.low_24h))
+        self._tick()
+
+    def _tick(self) -> None:
+        self.count[1].setText(countdown(self._next))
+
+
+class Watchlist(QWidget):
+    selected = Signal(str)
+    added = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows: list[str] = []
+        self._prev: dict[str, float] = {}
+        self._active = ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        add = QHBoxLayout()
+        add.setContentsMargins(4, 4, 4, 4)
+        self.entry = QLineEdit()
+        self.entry.setPlaceholderText("添加合约，如 SOL")
+        button = QPushButton("添加")
+        button.clicked.connect(self._add)
+        self.entry.returnPressed.connect(self._add)
+        add.addWidget(self.entry, 1)
+        add.addWidget(button)
+        layout.addLayout(add)
+        self.table = _table(["合约", "最新", "涨跌%", "Funding"])
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.cellDoubleClicked.connect(self._activate)
+        layout.addWidget(self.table, 1)
+
+    def _add(self) -> None:
+        text = self.entry.text().strip()
+        if not text:
+            return
+        try:
+            symbol = parse_user_symbol(text)
+        except ValueError as exc:
+            self.entry.setPlaceholderText(str(exc))
+            return
+        self.entry.clear()
+        self.added.emit(symbol)
+
+    def _activate(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._rows):
+            self.selected.emit(self._rows[row])
+
+    def set_quotes(self, symbols: list[str], quotes: dict, active: str) -> None:
+        if symbols != self._rows:
+            self._rows = list(symbols)
+            self.table.setRowCount(len(self._rows))
+        for row, symbol in enumerate(self._rows):
+            quote = quotes.get(symbol)
+            last = quote.last if quote else 0
+            prev = self._prev.get(symbol)
+            _cell(self.table, row, 0, display_symbol(symbol), "#D4A017" if symbol == active else "#E6E8EB")
+            _cell(self.table, row, 1, px(last) if quote else "—", pnl_color((last - prev) if prev else 0), True)
+            _cell(self.table, row, 2, change_pct(quote.change_pct) if quote else "—", pnl_color(quote.change_pct if quote else 0), True)
+            _cell(self.table, row, 3, funding(quote.funding_rate) if quote else "—", pnl_color(-(quote.funding_rate if quote else 0)), True)
+            if prev and last and prev != last:
+                item = self.table.item(row, 1)
+                if item is not None:
+                    item.setBackground(QColor(_UP if last > prev else _DN))
+                    QTimer.singleShot(160, lambda r=row: self._clear(r))
+            if last:
+                self._prev[symbol] = last
+            if symbol == active and active != self._active:
+                self.table.selectRow(row)
+        self._active = active
+
+    def _clear(self, row: int) -> None:
+        item = self.table.item(row, 1)
+        if item is not None:
+            item.setBackground(QColor(0, 0, 0, 0))
+
+
+class BookLadder(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.bids: list[tuple[float, float]] = []
+        self.asks: list[tuple[float, float]] = []
+        self.last = 0.0
+        self.setMinimumWidth(220)
+
+    def set_book(self, book, last: float) -> None:
+        self.bids = list(book.bids[:14]) if book else []
+        self.asks = list(book.asks[:14]) if book else []
+        self.last = last or self.last
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#111418"))
+        painter.setFont(mono(12))
+        width = max(self.width(), 1)
+        row_h = 18
+        price_w = int(width * 0.42)
+        qty_w = int(width * 0.26)
+        cum_w = width - price_w - qty_w
+        header = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        painter.setPen(QColor("#8B939F"))
+        painter.drawText(4, 0, price_w - 4, row_h, header, "价格")
+        painter.drawText(price_w, 0, qty_w - 4, row_h, right, "数量")
+        painter.drawText(price_w + qty_w, 0, cum_w - 6, row_h, right, "累计")
+        asks = list(reversed(self.asks))
+        top = row_h
+        max_size = max([s for _, s in self.bids + self.asks] or [1])
+        cum = 0.0
+        ask_cums = []
+        for _p, size in self.asks:
+            cum += size
+            ask_cums.append(cum)
+        ask_cums = list(reversed(ask_cums))
+
+        def row(y, price, size, total, color, bar_color) -> None:
+            bar = int(width * 0.36 * (size / max_size))
+            painter.fillRect(width - bar, y, bar, row_h - 1, bar_color)
+            painter.setPen(QColor(color))
+            painter.drawText(4, y, price_w - 4, row_h, header, px(price))
+            painter.setPen(QColor("#C5CAD3"))
+            painter.drawText(price_w, y, qty_w - 4, row_h, right, _book_qty(size))
+            painter.drawText(price_w + qty_w, y, cum_w - 6, row_h, right, _book_qty(total))
+
+        for i, (price, size) in enumerate(asks):
+            row(top + i * row_h, price, size, ask_cums[i] if i < len(ask_cums) else size, "#F0616D", QColor(240, 97, 109, 36))
+        mid = top + len(asks) * row_h
+        painter.fillRect(0, mid, width, row_h + 2, QColor("#161A20"))
+        painter.setPen(QColor("#E6E8EB"))
+        painter.drawText(4, mid, price_w - 4, row_h + 2, header, px(self.last) if self.last else "—")
+        spread = (self.asks[0][0] - self.bids[0][0]) if self.asks and self.bids else 0
+        painter.setPen(QColor("#8B939F"))
+        painter.drawText(price_w, mid, width - price_w - 6, row_h + 2, right, f"价差 {px(spread) if spread else '—'}")
+        cum = 0.0
+        y0 = mid + row_h + 2
+        for price, size in self.bids:
+            cum += size
+            row(y0, price, size, cum, "#3DDC97", QColor(61, 220, 151, 36))
+            y0 += row_h
+        if not self.asks and not self.bids:
+            painter.setPen(QColor("#8B939F"))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "等待盘口")
+
+
+class TradesTape(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.table = _table(["时间", "价格", "数量"])
+        layout.addWidget(self.table)
+
+    def set_trades(self, rows: list) -> None:
+        show = list(reversed(rows[-30:]))
+        if self.table.rowCount() != len(show):
+            self.table.setRowCount(len(show))
+        from galaxy_cqt.ui.formatters import clock_text
+
+        for i, trade in enumerate(show):
+            color = "#3DDC97" if trade.side == "buy" else "#F0616D"
+            _cell(self.table, i, 0, clock_text(trade.ts), "#8B939F")
+            _cell(self.table, i, 1, px(trade.price), color, True)
+            _cell(self.table, i, 2, qty(trade.size), color, True)
+
+
+class OrderTicket(QWidget):
+    submitted = Signal(object)
+    leverage_changed = Signal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.symbol = "BTC/USDT:USDT"
+        self._side = "buy"
+        self._qty_edited = False
+        self._price_edited = False
+        self._last = 0.0
+        self._context = None
+        grid = QGridLayout(self)
+        grid.setContentsMargins(8, 6, 8, 6)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        self.buy = QPushButton("买入")
+        self.sell = QPushButton("卖出")
+        self.buy.setObjectName("buy")
+        self.sell.setObjectName("sell")
+        self.buy.setCheckable(True)
+        self.sell.setCheckable(True)
+        self.buy.setChecked(True)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        group.addButton(self.buy)
+        group.addButton(self.sell)
+        self.buy.clicked.connect(lambda: self._set_side("buy"))
+        self.sell.clicked.connect(lambda: self._set_side("sell"))
+        grid.addWidget(self.buy, 0, 0)
+        grid.addWidget(self.sell, 0, 1)
+        self.pos_label = QLabel("无持仓")
+        self.pos_label.setStyleSheet("color:#8B939F;")
+        grid.addWidget(self.pos_label, 0, 2, 1, 2)
+        grid.addWidget(QLabel("类型"), 1, 0)
+        self.kind = QComboBox()
+        self.kind.addItems(["限价", "市价", "止损", "止损限价"])
+        self.kind.currentIndexChanged.connect(self._sync_fields)
+        grid.addWidget(self.kind, 1, 1)
+        grid.addWidget(QLabel("杠杆"), 1, 2)
+        self.lev = QDoubleSpinBox()
+        self.lev.setRange(1, 125)
+        self.lev.setDecimals(0)
+        self.lev.setValue(5)
+        self.lev.valueChanged.connect(lambda v: self.leverage_changed.emit(float(v)))
+        grid.addWidget(self.lev, 1, 3)
+        self.cross = QPushButton("全仓")
+        self.iso = QPushButton("逐仓")
+        self.cross.setCheckable(True)
+        self.iso.setCheckable(True)
+        self.cross.setChecked(True)
+        modes = QButtonGroup(self)
+        modes.setExclusive(True)
+        modes.addButton(self.cross)
+        modes.addButton(self.iso)
+        grid.addWidget(self.cross, 2, 0)
+        grid.addWidget(self.iso, 2, 1)
+        self.reduce = QCheckBox("只减仓")
+        self.post = QCheckBox("只做 Maker")
+        grid.addWidget(self.reduce, 2, 2)
+        grid.addWidget(self.post, 2, 3)
+        self.price_label = QLabel("价格")
+        self.price = QLineEdit()
+        self.price.setFont(mono(12))
+        self.price.textEdited.connect(lambda _t: self._mark_price())
+        self.stop_label = QLabel("触发价")
+        self.stop = QLineEdit()
+        self.stop.setFont(mono(12))
+        grid.addWidget(self.price_label, 3, 0)
+        grid.addWidget(self.price, 3, 1)
+        grid.addWidget(self.stop_label, 3, 2)
+        grid.addWidget(self.stop, 3, 3)
+        grid.addWidget(QLabel("数量"), 4, 0)
+        self.qty_edit = QLineEdit("0.01")
+        self.qty_edit.setFont(mono(12))
+        self.qty_edit.textEdited.connect(lambda _t: setattr(self, "_qty_edited", True))
+        self.unit = QLabel("BTC")
+        grid.addWidget(self.qty_edit, 4, 1)
+        grid.addWidget(self.unit, 4, 2)
+        grid.addWidget(QLabel("名义 USDT"), 5, 0)
+        self.notional = QLineEdit("1000")
+        self.notional.setFont(mono(12))
+        self.notional.textEdited.connect(self._notional_edited)
+        grid.addWidget(self.notional, 5, 1, 1, 3)
+        grid.addWidget(QLabel("止盈"), 6, 0)
+        self.tp = QLineEdit()
+        self.tp.setFont(mono(12))
+        grid.addWidget(self.tp, 6, 1)
+        grid.addWidget(QLabel("止损"), 6, 2)
+        self.sl = QLineEdit()
+        self.sl.setFont(mono(12))
+        grid.addWidget(self.sl, 6, 3)
+        self.meta = QLabel("保证金 —    强平 —    手续费 —    可用 —")
+        self.meta.setStyleSheet("color:#8B939F;")
+        self.meta.setWordWrap(True)
+        grid.addWidget(self.meta, 7, 0, 1, 4)
+        self.submit = QPushButton("买入 BTCUSDT")
+        self.submit.setObjectName("submitBuy")
+        self.submit.clicked.connect(self._submit)
+        grid.addWidget(self.submit, 8, 0, 1, 4)
+        self.error = QLabel("")
+        self.error.setStyleSheet("color:#F0616D;")
+        self.error.setWordWrap(True)
+        grid.addWidget(self.error, 9, 0, 1, 4)
+        grid.setRowStretch(10, 1)
+        self._sync_fields()
+
+    def _mark_price(self) -> None:
+        self._price_edited = True
+
+    def _set_side(self, side: str) -> None:
+        self._side = side
+        self.submit.setObjectName("submitBuy" if side == "buy" else "submitSell")
+        self.submit.setText(("买入 " if side == "buy" else "卖出 ") + display_symbol(self.symbol))
+        self.submit.style().unpolish(self.submit)
+        self.submit.style().polish(self.submit)
+        self._preview()
+
+    def set_symbol(self, symbol: str) -> None:
+        self.symbol = symbol
+        self.unit.setText(base_asset(symbol))
+        self._qty_edited = False
+        self._price_edited = False
+        self._set_side(self._side)
+
+    def set_market(self, ticker, snapshot, leverage: float, margin_mode: str) -> None:
+        self._context = (ticker, snapshot)
+        if ticker and ticker.last:
+            self._last = ticker.last
+            if not self._price_edited:
+                self.price.setText(px(ticker.last).replace(",", ""))
+            if not self._qty_edited:
+                notion = self._float(self.notional.text()) or 1000
+                self.qty_edit.setText(f"{notion / ticker.last:.6f}".rstrip("0").rstrip("."))
+        if abs(self.lev.value() - leverage) > 0.1 and not self.lev.hasFocus():
+            self.lev.setValue(leverage)
+        if margin_mode == "isolated":
+            self.iso.setChecked(True)
+        elif not self.cross.hasFocus():
+            self.cross.setChecked(True)
+        pos = None
+        if snapshot:
+            for item in snapshot.positions:
+                if item.symbol == self.symbol:
+                    pos = item
+                    break
+        if pos:
+            side = "多" if pos.side == "long" else "空"
+            self.pos_label.setText(f"{side} {qty(pos.qty)} @ {px(pos.entry)}")
+            self.pos_label.setStyleSheet(f"color:{'#3DDC97' if pos.side == 'long' else '#F0616D'};")
+        else:
+            self.pos_label.setText("无持仓")
+            self.pos_label.setStyleSheet("color:#8B939F;")
+        self._preview(snapshot)
+
+    def _preview(self, snapshot=None) -> None:
+        if snapshot is None and self._context:
+            snapshot = self._context[1]
+        price = self._float(self.price.text()) or self._last
+        amount = self._float(self.qty_edit.text())
+        if self._last and amount:
+            self.notional.blockSignals(True)
+            if not self.notional.hasFocus():
+                self.notional.setText(f"{amount * (price or self._last):.2f}")
+            self.notional.blockSignals(False)
+        notion = amount * (price or 0)
+        fee_rate = 0.0002 if self.post.isChecked() or self.kind.currentText() == "限价" else 0.0005
+        fee = notion * fee_rate
+        margin = notion / self.lev.value() if self.lev.value() else 0
+        available = snapshot.available if snapshot else 0
+        self.meta.setText(
+            f"保证金 {usd(margin)}    名义 {usd(notion)}    手续费 {usd(fee)}    可用 {usd(available)}"
+        )
+
+    def _notional_edited(self, text: str) -> None:
+        price = self._float(self.price.text()) or self._last
+        notion = self._float(text)
+        if price and notion:
+            self._qty_edited = True
+            self.qty_edit.setText(f"{notion / price:.6f}".rstrip("0").rstrip("."))
+
+    def _sync_fields(self) -> None:
+        kind = self.kind.currentText()
+        self.price.setVisible(kind in ("限价", "止损限价"))
+        self.price_label.setVisible(kind in ("限价", "止损限价"))
+        self.stop.setVisible(kind in ("止损", "止损限价"))
+        self.stop_label.setVisible(kind in ("止损", "止损限价"))
+        self.post.setEnabled(kind == "限价")
+
+    def set_error(self, text: str) -> None:
+        self.error.setText(text)
+
+    def request(self) -> OrderRequest:
+        mapping = {"限价": "limit", "市价": "market", "止损": "stop", "止损限价": "stop_limit"}
+        return OrderRequest(
+            symbol=self.symbol,
+            side=self._side,
+            type=mapping[self.kind.currentText()],
+            qty=self._float(self.qty_edit.text()),
+            price=self._float(self.price.text()) or None,
+            stop_price=self._float(self.stop.text()) or None,
+            reduce_only=self.reduce.isChecked(),
+            post_only=self.post.isChecked() and self.kind.currentText() == "限价",
+            tp=self._float(self.tp.text()) or None,
+            sl=self._float(self.sl.text()) or None,
+            leverage=float(self.lev.value()),
+            margin_mode="isolated" if self.iso.isChecked() else "cross",
+        )
+
+    def _submit(self) -> None:
+        self.submitted.emit(self.request())
+
+    @staticmethod
+    def _float(text: str) -> float:
+        try:
+            return float(text.replace(",", "").strip())
+        except ValueError:
+            return 0.0
+
+
+class AccountPanel(QWidget):
+    flatten = Signal()
+    cancel_all = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(8, 6, 8, 6)
+        grid.setVerticalSpacing(2)
+        self.rows = {}
+        names = [
+            ("钱包余额", "wallet"),
+            ("未实现盈亏", "upl"),
+            ("已实现盈亏", "realized"),
+            ("权益", "equity"),
+            ("可用", "available"),
+            ("保证金", "im"),
+            ("维持保证金", "maint"),
+            ("保证金率", "ratio"),
+        ]
+        for i, (label, key) in enumerate(names):
+            name = QLabel(label)
+            name.setStyleSheet("color:#8B939F;")
+            value = QLabel("—")
+            value.setFont(mono(12))
+            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(name, i, 0)
+            grid.addWidget(value, i, 1)
+            self.rows[key] = value
+        self.halt = QLabel("")
+        self.halt.setStyleSheet("color:#F0616D;")
+        self.halt.setWordWrap(True)
+        grid.addWidget(self.halt, len(names), 0, 1, 2)
+        buttons = QHBoxLayout()
+        flat = QPushButton("一键全平")
+        flat.setObjectName("danger")
+        flat.clicked.connect(self.flatten.emit)
+        cancel = QPushButton("全部撤单")
+        cancel.clicked.connect(self.cancel_all.emit)
+        buttons.addWidget(flat)
+        buttons.addWidget(cancel)
+        grid.addLayout(buttons, len(names) + 1, 0, 1, 2)
+
+    def set_snapshot(self, snap) -> None:
+        self.rows["wallet"].setText(usd(snap.wallet))
+        self.rows["upl"].setText(usd(snap.upl, signed=True))
+        self.rows["upl"].setStyleSheet(f"color:{pnl_color(snap.upl)};")
+        self.rows["realized"].setText(usd(snap.realized, signed=True))
+        self.rows["realized"].setStyleSheet(f"color:{pnl_color(snap.realized)};")
+        self.rows["equity"].setText(usd(snap.equity))
+        self.rows["available"].setText(usd(snap.available))
+        self.rows["im"].setText(usd(snap.initial_margin))
+        self.rows["maint"].setText(usd(snap.maint))
+        self.rows["ratio"].setText(ratio(snap.margin_ratio))
+        color = "#E6E8EB"
+        if snap.margin_ratio >= 0.8:
+            color = "#F0616D"
+        elif snap.margin_ratio >= 0.5:
+            color = "#D4A017"
+        self.rows["ratio"].setStyleSheet(f"color:{color};")
+        self.halt.setText(snap.halt_reason if snap.halted else "")

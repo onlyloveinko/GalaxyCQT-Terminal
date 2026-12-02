@@ -1,5 +1,5 @@
-from wuyin_desk.core.models import OrderRequest
-from wuyin_desk.exchanges.live import build_ccxt_order
+from galaxy_cqt.core.models import OrderRequest
+from galaxy_cqt.exchanges.live import build_ccxt_order
 
 
 def test_stop_and_bracket_params_stay_unified():
@@ -26,8 +26,8 @@ def test_stop_and_bracket_params_stay_unified():
 
 
 def test_unarmed_live_order_is_not_a_network_call(monkeypatch):
-    from wuyin_desk.core.risk import RiskLimits
-    from wuyin_desk.exchanges.live import LiveBroker
+    from galaxy_cqt.core.risk import RiskLimits
+    from galaxy_cqt.exchanges.live import LiveBroker
 
     class Boom:
         venue = "okx"

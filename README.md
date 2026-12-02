@@ -1,6 +1,6 @@
-# 无垠 Desk
+# Galaxy CryptoQuantandTrading Terminal
 
-无垠资本的 USDT 本位永续合约交易台。窗口标题是「无垠 Desk」。
+缩写 GalaxyCQT Terminal。窗口标题是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台。
 
 演示和模拟在本机撮合，不需要 API 密钥，打开就能看盘、下模拟单、跑回测。实盘默认关闭，武装后才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
 
@@ -21,24 +21,24 @@ Linux 上跑界面还需要 Qt 的图形库（WebEngine、xcb、字体）。Wind
 ## 运行
 
 ```bash
-wuyin-desk
+galaxy-cqt
 ```
 
 或：
 
 ```bash
-PYTHONPATH=src python -m wuyin_desk
+PYTHONPATH=src python -m galaxy_cqt
 ```
 
 第一次进入的是演示账户，默认 100,000 USDT，存在内存里。菜单「文件 → 重置演示账户」可以清空。切到「模拟」后，持仓和委托写在本机应用数据目录的 `paper_account.json`。
 
 应用数据目录：
 
-- Windows：`%APPDATA%\WuyinCapital\wuyin-desk`
-- macOS：`~/Library/Application Support/wuyin-desk`
-- Linux：`~/.local/share/wuyin-desk`
+- Windows：`%APPDATA%\GalaxyCQT\galaxy-cqt`
+- macOS：`~/Library/Application Support/galaxy-cqt`
+- Linux：`~/.local/share/galaxy-cqt`
 
-可用环境变量 `WUYIN_DATA_DIR` 改到别处。布局、自选和最近一次回测都放在这个目录。
+可用环境变量 `GALAXY_CQT_DATA_DIR` 改到别处。布局、自选和最近一次回测都放在这个目录。
 
 ## 演示、模拟、实盘
 
@@ -96,7 +96,7 @@ OKX_KEY      OKX_SECRET  OKX_PASSWORD
 最小骨架：
 
 ```python
-from wuyin_desk.strategies.interface import IStrategy
+from galaxy_cqt.strategies.interface import IStrategy
 
 class MyStrategy(IStrategy):
     name = "我的策略"
@@ -132,7 +132,7 @@ class MyStrategy(IStrategy):
 - `strategies` 策略接口和加载
 - `ui` 界面。界面不直接碰 websocket
 
-行情线程：`WUYIN_FEED=native`（默认）、`pro`（ccxt.pro）、`auto`（原生失败后再试 pro）。
+行情线程：`GALAXY_CQT_FEED=native`（默认）、`pro`（ccxt.pro）、`auto`（原生失败后再试 pro）。
 
 ## 测试
 
@@ -147,30 +147,30 @@ PYTHONPATH=src python -m pytest tests -q
 在 Windows 上安装好依赖后，于仓库根目录执行：
 
 ```bash
-pyinstaller packaging/wuyin-desk.spec
+pyinstaller packaging/galaxy-cqt.spec
 ```
 
-生成 `dist/无垠Desk/无垠Desk.exe`。规格文件会收进 `wuyin_desk` 的字体、样本和图表脚本，并声明 CCXT 与 Qt WebEngine。没有在 Linux 上交叉编译 Windows 可执行文件。
+生成 `dist/GalaxyCQT/GalaxyCQT.exe`。规格文件会收进 `galaxy_cqt` 的字体、样本和图表脚本，并声明 CCXT 与 Qt WebEngine。没有在 Linux 上交叉编译 Windows 可执行文件。
 
 ## 界面
 
 画布 `#0A0C0F`，面板 `#111418`，强调色 `#D4A017`。涨 `#3DDC97`，跌 `#F0616D`。文字是 IBM Plex Sans，价格和数量是 IBM Plex Mono。
 
-顶栏是最新价、标记价、指数价、资金费和倒计时。左边自选，中间 K 线，旁边盘口和逐笔，右边委托和账户，底栏是持仓、委托、条件单、成交、历史、回测和日志。状态栏有连接、交易所、香港时间，以及演示 / 模拟 / 实盘。
+顶栏是最新价、标记价、指数价、资金费和倒计时。左边自选，中间 K 线，旁边量分布、盘口和逐笔，右边委托和账户，底栏是持仓、委托、条件单、成交、历史、回测、订单流和日志。状态栏有连接、交易所、香港时间，以及演示 / 模拟 / 实盘。
 
-快捷键：`Ctrl+1` 到 `Ctrl+7` 切底栏，`Ctrl+Shift+F` 全平，`Ctrl+Shift+L` 打开设置。
+快捷键：`Ctrl+1` 到 `Ctrl+8` 切底栏，`Ctrl+Shift+F` 全平，`Ctrl+Shift+L` 打开设置。
 
 K 线默认用 TradingView Lightweight Charts 4.2.1（Apache-2.0），嵌在页面里。WebEngine 不可用时改用内置 Qt 绘图，菜单「视图 → 图表」可以手动切换。IBM Plex 字体按 SIL Open Font License 随程序分发。
 
 ## English
 
-Wuyin Desk is a desktop terminal for USDT-margined perpetual futures (Binance USDT-M, Bybit linear, OKX SWAP). Demo and paper trading fill locally with public market data and need no API keys. Live trading stays disarmed until you type `ARM`, and each live order asks again. Sample strategies are examples, not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures (Binance USDT-M, Bybit linear, OKX SWAP). Demo and paper trading fill locally with public market data and need no API keys. Live trading stays disarmed until you type `ARM`, and each live order asks again. Sample strategies are examples, not an edge.
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[dev]"
-wuyin-desk
+galaxy-cqt
 ```
 
-Backtests fill on the next bar's open. There is no look-ahead. On Windows, `pyinstaller packaging/wuyin-desk.spec` builds `dist/无垠Desk/无垠Desk.exe`.
+Backtests fill on the next bar's open. There is no look-ahead. On Windows, `pyinstaller packaging/galaxy-cqt.spec` builds `dist/GalaxyCQT/GalaxyCQT.exe`.

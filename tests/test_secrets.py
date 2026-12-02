@@ -1,4 +1,4 @@
-from wuyin_desk.core.secrets import SecretStore
+from galaxy_cqt.core.secrets import SecretStore
 
 
 def test_secrets_roundtrip_does_not_store_plaintext(tmp_path):

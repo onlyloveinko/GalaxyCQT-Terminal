@@ -1,5 +1,5 @@
-from wuyin_desk.core.models import Book, TradePrint
-from wuyin_desk.core.orderflow import (
+from galaxy_cqt.core.models import Book, TradePrint
+from galaxy_cqt.core.orderflow import (
     book_heatmap,
     build_footprints,
     fit_step,

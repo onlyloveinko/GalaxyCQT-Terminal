@@ -1,8 +1,8 @@
 import pytest
 
-from wuyin_desk.core.models import ORDER_TRANSITIONS, Book, Order, OrderRequest, Ticker
-from wuyin_desk.core.risk import RiskLimits
-from wuyin_desk.exchanges.paper import PaperBroker, transition
+from galaxy_cqt.core.models import ORDER_TRANSITIONS, Book, Order, OrderRequest, Ticker
+from galaxy_cqt.core.risk import RiskLimits
+from galaxy_cqt.exchanges.paper import PaperBroker, transition
 
 SYM = "BTC/USDT:USDT"
 
