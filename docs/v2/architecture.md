@@ -1,6 +1,6 @@
-# GalaxyCQT V2.0
+# GalaxyCQT 2.1
 
-Sprint 0 把现有终端收成一套可停靠的专业桌面框架。交易、行情和回测引擎保持原样。
+2.1 在可停靠的桌面上把工作区、足迹栏和发单开关接完。交易、行情和回测引擎保持原样。窗口标题仍是 GalaxyCQT Terminal。关于对话框写着 `galaxy_cqt.__version__`。
 
 ## 产品方向
 
@@ -57,7 +57,7 @@ GalaxyCQT 先做成可靠的 Crypto 微观结构研究终端，再扩展成多�
 
 下面三张图是 2026-12-02 20:43（新加坡时间）连上 OKX 公开行情后拍的。底栏 0.01 BTC 多仓是本机演示成交，没有发到交易所。足迹和 TPO 只覆盖启动后回补到的公开逐笔。
 
-![Market Overview](../images/desk.png)
+![看盘](../images/desk.png)
 
 ![Order Flow](../images/footprint.png)
 

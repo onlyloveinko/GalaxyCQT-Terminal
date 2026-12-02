@@ -2,13 +2,13 @@
 
 缩写 GalaxyCQT Terminal。简称_缩写是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台，给看盘、模拟下单和回测用。
 
-演示和模拟在本机撮合，不需要 API 密钥。实盘默认关闭，允许发单后才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
+当前版本 2.1.0。演示和模拟在本机撮合，不需要 API 密钥。实盘默认不能发单，交易菜单里「允许发单」并输入 ARM 之后，才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
 
 下面这张图是演示模式连上 OKX 公开行情后的盘面。底栏那笔 0.01 BTC 多仓是本机模拟市价买入，没有发到交易所。
 
 ![GalaxyCQT Terminal 盘面：K 线、盘口、逐笔、委托票和模拟持仓](docs/images/desk.png)
 
-V2 的界面框架、工作区和联动说明在 [docs/v2/architecture.md](docs/v2/architecture.md)。交易和行情模块没有换。Ctrl+K 打开命令面板。
+界面分层、五套工作区和模块边界写在 [docs/v2/architecture.md](docs/v2/architecture.md)。交易和行情模块没有换。Ctrl+K 打开命令面板。
 
 ![命令面板：工作区、模式和面板](docs/images/command.png)
 
@@ -92,9 +92,11 @@ OKX_API_KEY      OKX_API_SECRET  OKX_PASSPHRASE
 
 ## 订单流
 
-图上的「足迹」「TPO」「热力图」，以及图右侧的量分布，只用真实逐笔和盘口。启动后会回补最近一段公开成交；更早的 K 线仍然只有开高低收，不会拿 K 线去猜买卖。覆盖不到一个交易日时，足迹列宽和 TPO 括号会按这段逐笔缩短，图上写明实际覆盖了多久。
+足迹、TPO 和盘口热力图只用已经发生的逐笔和盘口。启动后会回补最近一段公开成交。更早的 K 线仍然只有开高低收，不会拿 K 线去猜买卖。覆盖不到一个交易日时，列宽和 TPO 括号会按这段逐笔缩短，图上写明实际覆盖了多久。
 
-足迹格子够高时写出主动买 × 主动卖，绿色偏买，红色偏卖。右侧是同一批成交的量分布，虚线是 POC、VAH、VAL。
+看盘时，K 线右侧是足迹栏。每一列是一小段时间，格子左边是主动卖，右边是主动买。栏可以拖窄，视图菜单「面板 → 订单流」可以关掉。这一次打开最多记住 8 个合约的逐笔，每个合约最多 24000 笔。换品种会把刚才的逐笔和盘口带回来，换交易所会清空，关掉软件就没了。
+
+足迹工作区把中间的图换成足迹，并把右侧栏收起，所以同一份逐笔只画一次。格子里写主动卖 × 主动买。同一批成交的量分布画在足迹列的右侧，虚线是 POC、VAH、VAL。短线和回测工作区默认不显示这栏。
 
 ![足迹：最近公开逐笔分成多列，右侧是量分布](docs/images/footprint.png)
 
@@ -102,13 +104,11 @@ TPO 盖满一个交易日时每 30 分钟一个字母。逐笔更短时括号跟
 
 ![TPO：按逐笔覆盖长度画出的字母和价值区](docs/images/tpo.png)
 
-热力图大约两秒一列，颜色是当时的挂单量，只含公开盘口里看得到的档位，不是历史深度档案。
+热力图大约两秒一列，颜色是当时的挂单量，只含公开盘口里看得到的档位。它不是清算热力图，也不是历史深度档案。
 
 ![盘口热力图：两秒一列的挂单量](docs/images/heatmap.png)
 
-量分布画在图和盘口之间，买在右、卖在左，横线是 POC，浅底是 70% 价值区。
-
-底栏「订单流」用一个下拉切换清算热力图、时段成交量、GEX 和深度。
+切到「足迹」后，底栏换成清算、时段、GEX 和深度，用下拉切换。切到「回测」后，底栏换成回测。
 
 时段成交额按香港时间。亚盘 08–16，欧盘 16–24，美盘 00–08。柱子按小时，绿是主动买的名义额，红是主动卖。
 
@@ -126,7 +126,7 @@ GEX 用 OKX 期权的 gamma 和持仓币数估算：gamma × 持仓币数 × 现
 
 ## 回测
 
-底栏「回测」可以选择内置样本、当前图表或在线下载。内置样本是 BTCUSDT 和 ETHUSDT 的 15 分钟与 1 小时，带资金费。在线历史的翻页不如样本稳，对过结论时优先用内置样本。
+「回测」工作区的下半屏可以选择内置样本、当前图表或在线下载。内置样本是 BTCUSDT 和 ETHUSDT 的 15 分钟与 1 小时，带资金费。在线历史的翻页不如样本稳，对过结论时优先用内置样本。点一笔成交，图会跳到开仓那根 K，并暂停实时 K 线，直到离开这个工作区。
 
 时序：信号在这根 K 线收盘时产生，下一根开盘才成交。同一根里先处理更近的止损，再看强平。样本最后一根按收盘价平仓，原因记为「样本结束」，这不是盘中信号。指标可以一次算完全部，但必须是因果的，不能用未来 K 线。
 
@@ -181,13 +181,13 @@ class MyStrategy(IStrategy):
 | 文件 → 设置 | 交易所、杠杆、手续费、滑点、风控、密钥 |
 | 文件 → 重置演示账户 | 清空内存里的演示账户 |
 | 交易 → 演示 / 模拟 / 实盘 | 切换撮合方式 |
-| 交易 → 允许发单 | 输入 `ARM` 后，本次运行可以发实盘单 |
+| 交易 → 允许发单 / 停止发单 | 输入 `ARM` 后，本次运行可以发实盘单。停止发单立即关掉 |
 | 交易 → 一键全平 / 全部撤单 | 先确认，再撤单或市价只减仓 |
 | 视图 → 交易所 | Binance、Bybit、OKX |
 | 视图 → 图表 | TradingView 或内置 K 线 |
 | 视图 → 持仓线 | 在图上画开仓价 |
 | 策略 → 编辑策略 / 重新加载 | 写策略文件，或重新扫描 |
-| 帮助 → 快捷键 / 关于 | 键位和产品名称 |
+| 帮助 → 快捷键 / 关于 | 键位。关于里写着当前版本 |
 
 | 快捷键 | 作用 |
 | --- | --- |
@@ -228,7 +228,7 @@ pyinstaller packaging/galaxy-cqt.spec
 
 ## English
 
-Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) 2.1.0 is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
 
 ![GalaxyCQT Terminal desk on OKX public data, with a local demo fill](docs/images/desk.png)
 
@@ -239,6 +239,6 @@ pip install -e ".[dev]"
 galaxy-cqt
 ```
 
-The chart toolbar switches among candles, footprint, TPO, and a book heatmap. The strip beside the chart is the volume profile. The blotter tab 订单流 holds liquidation prints, Hong Kong session volume, an OKX options GEX estimate under a dealer-short assumption, and order-book depth. Footprints and profiles use only prints this process has received. Backtests fill on the next bar's open. There is no look-ahead.
+Five workspaces remember their own panels: 看盘, 足迹, 短线, 回测, and 账户. On 看盘 the candle chart keeps a footprint rail on its right, with aggressive sells on the left of each cell and aggressive buys on the right. 足迹 moves that footprint into the chart and hides the rail, so the same prints are not drawn twice. 短线 and 回测 hide the rail. The footprint workspace's lower pane holds public liquidations, Hong Kong session volume, an OKX options GEX estimate under a dealer-short assumption, and order-book depth. The heatmap mode is the visible book, not a liquidation map. This process keeps prints for up to eight symbols. Backtests fill on the next bar's open. There is no look-ahead. Quantity is not sized from account risk.
 
 On Windows, `pyinstaller packaging/galaxy-cqt.spec` builds `dist/GalaxyCQT/GalaxyCQT.exe`. The rest of this file is the full guide in Chinese.

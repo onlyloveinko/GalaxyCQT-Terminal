@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "galaxy-cqt"
 version = "2.1.0"
-description = "Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal)"
+description = "GalaxyCQT Terminal: a USDT-margined perpetual desk. Demo and paper fill locally. Live orders stay off until you allow them."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
