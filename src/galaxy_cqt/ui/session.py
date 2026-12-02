@@ -19,6 +19,7 @@ from galaxy_cqt.exchanges.ccxt_rest import CcxtRest
 from galaxy_cqt.exchanges.live import LiveBroker
 from galaxy_cqt.exchanges.market import MarketFeed
 from galaxy_cqt.exchanges.paper import PaperBroker
+from galaxy_cqt.exchanges.prints import fetch_public_prints
 from galaxy_cqt.exchanges.symbols import TF_MS, VENUES, base_asset, unified
 from galaxy_cqt.paths import app_data_dir
 
@@ -81,6 +82,23 @@ class _Job(QThread):
             self.done.emit(self.token, [], str(exc))
 
 
+class _PrintJob(QThread):
+    done = Signal(int, object, str)
+
+    def __init__(self, token: int, venue: str, symbol: str):
+        super().__init__()
+        self.token = token
+        self.venue = venue
+        self.symbol = symbol
+
+    def run(self) -> None:
+        try:
+            trades = fetch_public_prints(self.venue, self.symbol)
+            self.done.emit(self.token, trades, "")
+        except Exception as exc:
+            self.done.emit(self.token, [], str(exc))
+
+
 class _Markets(QThread):
     done = Signal(object)
 
@@ -131,7 +149,8 @@ class Session(QObject):
         self.cache: dict[tuple[str, str], list[Candle]] = {}
         self.lines: dict[str, list[float]] = {}
         self.tape_rows = []
-        self.flow_trades: deque = deque(maxlen=12000)
+        self.flow_trades: deque = deque(maxlen=24000)
+        self._print_token = 0
         self.flow_books: deque = deque(maxlen=180)
         self.flow_liqs: deque = deque(maxlen=2000)
         self._book_sample_ms = 0
@@ -264,6 +283,7 @@ class Session(QObject):
         self.user_locked = False
         self._connect(self.cfg.venue)
         self._load_history()
+        self._load_prints()
         self.log.emit("info", f"GalaxyCQT Terminal 启动 · {VENUES[self.cfg.venue]['label']} · {self._mode_label()}")
 
     def shutdown(self) -> None:
@@ -335,8 +355,10 @@ class Session(QObject):
     def set_venue(self, venue: str) -> None:
         self.user_locked = True
         self._tried = []
+        self.flow_trades.clear()
         self._connect(venue)
         self._load_history()
+        self._load_prints()
 
     def set_mode(self, mode: str) -> None:
         if mode == self.mode:
@@ -372,6 +394,7 @@ class Session(QObject):
         self._book = None
         self._emit_chart()
         self._load_history()
+        self._load_prints()
         symbols = list(dict.fromkeys(self.cfg.watchlist + [self.symbol]))
         self.feed.start(self.cfg.venue, symbols, self.symbol, self.timeframe, self.feed.contract_sizes)
         self._arm_watch()
@@ -528,6 +551,40 @@ class Session(QObject):
             return
         self.cache[(self.symbol, self.timeframe)] = list(candles)
         self._emit_chart()
+
+    def _load_prints(self) -> None:
+        self._print_token += 1
+        token = self._print_token
+        job = _PrintJob(token, self.cfg.venue, self.symbol)
+        job.done.connect(self._prints_done)
+        self._keep(job)
+
+    def _prints_done(self, token: int, trades: object, error: str) -> None:
+        if token != self._print_token:
+            return
+        if error:
+            self.log.emit("warning", f"逐笔回补：{error}")
+            return
+        if not isinstance(trades, list) or not trades:
+            return
+        self._merge_prints(trades)
+        span = max(item.ts for item in trades) - min(item.ts for item in trades)
+        minutes = max(span / 60_000, 0)
+        self.log.emit("info", f"已回补 {len(trades)} 笔公开成交，约 {minutes:.1f} 分钟。更早的买卖拆分没有。")
+
+    def _merge_prints(self, trades: list[TradePrint]) -> None:
+        seen = {(item.ts, item.price, item.size, item.side) for item in self.flow_trades}
+        for item in trades:
+            if item.symbol != self.symbol:
+                continue
+            key = (item.ts, item.price, item.size, item.side)
+            if key in seen:
+                continue
+            seen.add(key)
+            self.flow_trades.append(item)
+        ordered = sorted(self.flow_trades, key=lambda item: item.ts)
+        self.flow_trades.clear()
+        self.flow_trades.extend(ordered)
 
     def _load_markets(self) -> None:
         symbols = list(dict.fromkeys(self.cfg.watchlist + [self.symbol]))

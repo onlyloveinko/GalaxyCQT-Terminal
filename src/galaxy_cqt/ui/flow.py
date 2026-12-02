@@ -12,7 +12,9 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QStackedWidget, QV
 
 from galaxy_cqt.core.orderflow import (
     book_heatmap,
+    bracket_ms_for,
     build_footprints,
+    column_ms,
     cumulative_depth,
     depth_bands,
     fetch_okx_gex,
@@ -54,6 +56,17 @@ def _money(value: float) -> str:
     return f"{sign}{av:.0f}"
 
 
+def _dur(ms: int) -> str:
+    ms = max(int(ms), 0)
+    if ms < 60_000:
+        return f"{max(ms // 1000, 1)} 秒"
+    if ms < 3_600_000:
+        value = ms / 60_000
+        return f"{value:.0f} 分钟" if ms % 60_000 == 0 else f"{value:.1f} 分钟"
+    value = ms / 3_600_000
+    return f"{value:.0f} 小时" if ms % 3_600_000 == 0 else f"{value:.1f} 小时"
+
+
 def _empty(painter, rect, text: str) -> None:
     painter.setPen(QColor("#8B939F"))
     painter.setFont(mono(12))
@@ -90,114 +103,235 @@ class FlowChart(QWidget):
             self._footprint(painter, snap)
 
     def _footprint(self, painter, snap) -> None:
-        trades = snap.get("trades") or []
+        trades = [item for item in (snap.get("trades") or []) if item.price > 0 and item.size > 0 and item.ts > 0]
         if len(trades) < 2:
-            _empty(painter, self.rect(), "足迹等待逐笔。只统计本机收到的成交，不回补历史。")
+            _empty(painter, self.rect(), "正在回补公开逐笔。足迹只画真实成交，不用 K 线猜买卖。")
             return
+        trades.sort(key=lambda item: item.ts)
+        span = trades[-1].ts - trades[0].ts
+        step_ms = column_ms(span)
         last = snap.get("last") or trades[-1].price
-        prices = [trade.price for trade in trades if trade.price > 0]
-        step = fit_step(min(prices), max(prices), last, rows=18)
-        tf = TF_MS.get(snap.get("timeframe") or "15m", 900_000)
-        bars = build_footprints(trades, tf, step, limit=12)
-        self._columns(painter, bars, step, "足迹  买绿卖红  格内是主动买 × 主动卖")
+        prices = [item.price for item in trades]
+        step = fit_step(min(prices), max(prices), last, rows=28)
+        bars = build_footprints(trades, step_ms, step, limit=36)
+        levels = volume_profile(trades, step)
+        poc, va_low, va_high = value_area(levels, 0.70)
+        title = f"足迹  {_dur(step_ms)}一列  覆盖 {_dur(span)}  主动买 × 主动卖"
+        self._ladder(painter, bars, step, levels, poc, va_low, va_high, last, title)
 
     def _tpo(self, painter, snap) -> None:
-        trades = snap.get("trades") or []
+        trades = [item for item in (snap.get("trades") or []) if item.price > 0 and item.ts > 0]
         if len(trades) < 2:
-            _empty(painter, self.rect(), "TPO 等待逐笔。每 30 分钟一个字母。")
+            _empty(painter, self.rect(), "正在回补公开逐笔。TPO 的字母只来自真实成交。")
             return
+        trades.sort(key=lambda item: item.ts)
+        span = trades[-1].ts - trades[0].ts
         last = snap.get("last") or trades[-1].price
-        prices = [trade.price for trade in trades if trade.price > 0]
-        step = fit_step(min(prices), max(prices), last, rows=12)
-        profile = tpo_profile(trades, step)
+        prices = [item.price for item in trades]
+        step = fit_step(min(prices), max(prices), last, rows=32)
+        bracket = bracket_ms_for(span)
+        profile = tpo_profile(trades, step, bracket_ms=bracket)
         if not profile.rows:
             _empty(painter, self.rect(), "TPO 还没有价格档")
             return
         rows = profile.rows
-        if len(rows) > 28:
+        if len(rows) > 36:
             mid = min(range(len(rows)), key=lambda i: abs(rows[i].price - last))
-            rows = rows[max(0, mid - 14) : mid + 14]
-        height = max(self.height() - 36, 1)
-        row_h = min(16, height / max(len(rows), 1))
-        top = 22 + max(height - row_h * len(rows), 0) / 2
-        painter.setPen(QColor("#8B939F"))
-        painter.drawText(8, 16, f"TPO  {profile.brackets} 段  POC {px(profile.poc)}  VA {px(profile.va_low)}–{px(profile.va_high)}")
-        for index, row in enumerate(reversed(rows)):
-            y = top + index * row_h
-            if profile.va_low <= row.price <= profile.va_high:
-                painter.fillRect(0, int(y), self.width(), max(int(row_h) - 1, 1), QColor("#161A20"))
-            if abs(row.price - profile.poc) < 1e-9:
-                painter.fillRect(0, int(y), 4, max(int(row_h) - 1, 1), QColor("#D4A017"))
-            painter.setPen(QColor("#E6E8EB"))
-            painter.drawText(8, int(y), 72, int(row_h), Qt.AlignmentFlag.AlignVCenter, px(row.price))
-            color = "#D4A017" if row.count >= 3 else "#C5CAD3"
-            painter.setPen(QColor(color))
-            painter.drawText(84, int(y), self.width() - 90, int(row_h), Qt.AlignmentFlag.AlignVCenter, row.letters)
+            rows = rows[max(0, mid - 18) : mid + 18]
+        title = f"TPO  括号 {_dur(bracket)}  {profile.brackets} 段  POC {px(profile.poc)}  VAH {px(profile.va_high)}  VAL {px(profile.va_low)}"
+        self._tpo_rows(painter, rows, profile, last, title)
 
     def _heat(self, painter, snap) -> None:
         books = snap.get("books") or []
         if len(books) < 2:
             _empty(painter, self.rect(), "盘口热力图等待快照。约两秒一列，只含当前档位。")
             return
-        grid = book_heatmap(books, columns=60, rows=36)
-        if not grid.values:
+        grid = book_heatmap(books, columns=80, rows=48)
+        if not grid.values or len(grid.prices) < 2:
             _empty(painter, self.rect(), "盘口热力图还没有挂单")
             return
+        frame = self._frame(profile=False)
+        lo, hi = grid.prices[0], grid.prices[-1]
+        if hi <= lo:
+            hi = lo + 1
         peak = max((value for column in grid.values for value in column), default=0) or 1
-        left, top, width, height = 8, 22, max(self.width() - 72, 1), max(self.height() - 30, 1)
-        cols, rows = len(grid.values), len(grid.prices)
-        cw, rh = width / cols, height / rows
+        painter.setPen(QColor("#8B939F"))
+        painter.setFont(mono(11))
+        painter.drawText(8, 16, "盘口热力图  越亮挂单越多  " + grid.note)
+        self._grid(painter, frame, lo, hi)
+        cols = len(grid.values)
+        slot = frame["plot_w"] / cols
+        row_h = frame["plot_h"] / len(grid.prices)
         for c, column in enumerate(grid.values):
             for r, value in enumerate(column):
                 if value <= 0:
                     continue
-                alpha = int(30 + 200 * (value / peak) ** 0.6)
-                y = top + (rows - 1 - r) * rh
-                painter.fillRect(int(left + c * cw), int(y), max(int(cw) - 1, 1), max(int(rh) - 1, 1), QColor(212, 160, 23, alpha))
-        painter.setPen(QColor("#8B939F"))
-        painter.drawText(8, 16, "盘口热力图  颜色越亮挂单越多  " + grid.note)
-        painter.setPen(QColor("#E6E8EB"))
-        painter.drawText(self.width() - 68, 16, px(grid.prices[-1]))
-        painter.drawText(self.width() - 68, self.height() - 8, px(grid.prices[0]))
+                alpha = int(28 + 210 * (value / peak) ** 0.55)
+                y = frame["top"] + (len(grid.prices) - 1 - r) * row_h
+                painter.fillRect(int(frame["left"] + c * slot), int(y), max(int(slot) - 1, 1), max(int(row_h) - 1, 1), QColor(212, 160, 23, alpha))
+        self._axis(painter, frame, lo, hi, snap.get("last") or hi)
+        painter.setPen(QColor("#6B7380"))
+        painter.setFont(mono(10))
+        if grid.times:
+            for index in (0, len(grid.times) // 2, len(grid.times) - 1):
+                stamp = datetime.fromtimestamp(grid.times[index] / 1000, tz=_HK).strftime("%H:%M:%S")
+                x = frame["left"] + index * slot
+                painter.drawText(int(x), self.height() - 16, 64, 14, Qt.AlignmentFlag.AlignLeft, stamp)
 
-    def _columns(self, painter, bars, step, title: str) -> None:
+    def _ladder(self, painter, bars, step, levels, poc, va_low, va_high, last, title: str) -> None:
         prices = [cell.price for bar in bars for cell in bar.cells]
         if not prices:
             _empty(painter, self.rect(), "足迹还没有价位")
             return
-        data_lo, data_hi = min(prices), max(prices)
-        window = max(data_hi - data_lo, step * 16)
-        mid = (data_hi + data_lo) / 2
-        lo, hi = mid - window / 2, mid + window / 2
-        left, top = 8, 22
-        width, height = max(self.width() - 76, 1), max(self.height() - 30, 1)
-        slot = min(width / len(bars), 110)
+        lo = min(prices) - step
+        hi = max(prices) + step
+        if hi <= lo:
+            hi = lo + step
+        frame = self._frame(profile=True)
+        painter.setPen(QColor("#8B939F"))
+        painter.setFont(mono(11))
+        painter.drawText(8, 16, title)
+        self._grid(painter, frame, lo, hi)
+        self._va_band(painter, frame, lo, hi, va_low, va_high)
+        self._hline(painter, frame, lo, hi, poc, "#D4A017", "POC")
+        self._hline(painter, frame, lo, hi, va_high, "#6B7380", "VAH")
+        self._hline(painter, frame, lo, hi, va_low, "#6B7380", "VAL")
+        slot = frame["plot_w"] / max(len(bars), 1)
         peak = max((cell.total for bar in bars for cell in bar.cells), default=1) or 1
 
         def y_of(price: float) -> float:
-            return top + (hi - price) / (hi - lo) * height
+            return frame["top"] + (hi - price) / (hi - lo) * frame["plot_h"]
 
-        painter.setPen(QColor("#8B939F"))
-        painter.drawText(8, 16, title)
         for index, bar in enumerate(bars):
-            x = left + index * slot
+            x = frame["left"] + index * slot
+            if bar.high and bar.low:
+                painter.setPen(QPen(QColor("#6B7380"), 1))
+                painter.drawLine(int(x + slot / 2), int(y_of(bar.high)), int(x + slot / 2), int(y_of(bar.low)))
             for cell in bar.cells:
                 y1 = y_of(cell.price + step / 2)
                 y2 = y_of(cell.price - step / 2)
-                alpha = int(50 + 180 * min(cell.total / peak, 1))
+                weight = min(cell.total / peak, 1)
+                alpha = int(55 + 185 * weight)
                 color = QColor(61, 220, 151, alpha) if cell.delta >= 0 else QColor(240, 97, 109, alpha)
-                painter.fillRect(int(x) + 1, int(y1), max(int(slot) - 2, 1), max(int(y2 - y1), 1), color)
-                if slot > 72 and (y2 - y1) >= 18:
-                    painter.setPen(QColor("#E6E8EB"))
-                    painter.setFont(mono(10))
-                    painter.drawText(int(x) + 2, int(y1), int(slot) - 4, int(y2 - y1), Qt.AlignmentFlag.AlignCenter, f"{_lot(cell.buy)}×{_lot(cell.sell)}")
-                    painter.setFont(mono(11))
-            painter.setPen(QColor("#6B7380"))
-            stamp = datetime.fromtimestamp(bar.ts / 1000, tz=_HK).strftime("%H:%M")
-            painter.drawText(int(x), self.height() - 16, int(slot), 14, Qt.AlignmentFlag.AlignCenter, stamp)
+                painter.fillRect(int(x) + 1, int(min(y1, y2)), max(int(slot) - 2, 1), max(int(abs(y2 - y1)) - 1, 1), color)
+                if slot >= 46 and abs(y2 - y1) >= 14:
+                    painter.setPen(QColor("#0A0C0F"))
+                    painter.setFont(mono(9))
+                    painter.drawText(int(x), int(min(y1, y2)), int(slot), int(abs(y2 - y1)), Qt.AlignmentFlag.AlignCenter, f"{_lot(cell.buy)}×{_lot(cell.sell)}")
+            if slot >= 36:
+                painter.setFont(mono(9))
+                painter.setPen(QColor("#3DDC97") if bar.delta >= 0 else QColor("#F0616D"))
+                painter.drawText(int(x), int(frame["top"] + frame["plot_h"]) + 1, int(slot), 12, Qt.AlignmentFlag.AlignCenter, _lot(bar.delta))
+            if slot >= 48 or index % 2 == 0:
+                painter.setPen(QColor("#6B7380"))
+                painter.setFont(mono(9))
+                stamp = datetime.fromtimestamp(bar.ts / 1000, tz=_HK).strftime("%H:%M:%S" if slot >= 52 else "%H:%M")
+                painter.drawText(int(x), self.height() - 14, int(slot), 12, Qt.AlignmentFlag.AlignCenter, stamp)
+        self._profile_rail(painter, frame, levels, poc, lo, hi)
+        self._axis(painter, frame, lo, hi, last)
+
+    def _tpo_rows(self, painter, rows, profile, last, title: str) -> None:
+        frame = self._frame(profile=False)
+        lo = rows[0].price
+        hi = rows[-1].price
+        pad = max((hi - lo) * 0.04, abs(last) * 0.0001)
+        lo, hi = lo - pad, hi + pad
+        if hi <= lo:
+            hi = lo + 1
         painter.setPen(QColor("#8B939F"))
-        painter.drawText(self.width() - 68, 28, px(hi))
-        painter.drawText(self.width() - 68, self.height() - 24, px(lo))
+        painter.setFont(mono(11))
+        painter.drawText(8, 16, title)
+        self._grid(painter, frame, lo, hi)
+        self._va_band(painter, frame, lo, hi, profile.va_low, profile.va_high)
+        self._hline(painter, frame, lo, hi, profile.poc, "#D4A017", "POC")
+        self._hline(painter, frame, lo, hi, profile.va_high, "#6B7380", "VAH")
+        self._hline(painter, frame, lo, hi, profile.va_low, "#6B7380", "VAL")
+        row_h = frame["plot_h"] / max(len(rows), 1)
+        gutter = 70
+
+        def y_of(price: float) -> float:
+            return frame["top"] + (hi - price) / (hi - lo) * frame["plot_h"]
+
+        for row in rows:
+            y = y_of(row.price)
+            cell_w = min(14, max((frame["plot_w"] - gutter) / max(len(row.letters), 1), 8))
+            for index, letter in enumerate(row.letters):
+                x = frame["left"] + gutter + index * cell_w
+                if x > frame["left"] + frame["plot_w"] - 4:
+                    break
+                block = QColor("#2A2412") if abs(row.price - profile.poc) <= 1e-9 else QColor("#1C2128")
+                painter.fillRect(int(x) + 1, int(y - row_h + 2), max(int(cell_w) - 2, 4), max(int(row_h) - 3, 4), block)
+                painter.setPen(QColor("#D4A017") if row.count >= 3 else QColor("#E6E8EB"))
+                painter.setFont(mono(9))
+                painter.drawText(int(x), int(y - row_h), int(cell_w), int(row_h), Qt.AlignmentFlag.AlignCenter, letter)
+        self._axis(painter, frame, lo, hi, last)
+
+    def _frame(self, profile: bool) -> dict:
+        profile_w = 96 if profile else 0
+        left, top = 4, 24
+        right = 72 + profile_w
+        bottom = 28
+        plot_w = max(self.width() - left - right, 1)
+        plot_h = max(self.height() - top - bottom, 1)
+        return {"left": left, "top": top, "plot_w": plot_w, "plot_h": plot_h, "profile_w": profile_w, "axis_x": left + plot_w + profile_w}
+
+    def _y(self, frame, lo, hi, price: float) -> float:
+        return frame["top"] + (hi - price) / (hi - lo) * frame["plot_h"]
+
+    def _grid(self, painter, frame, lo, hi) -> None:
+        painter.setPen(QColor("#161A20"))
+        for index in range(1, 6):
+            price = lo + (hi - lo) * index / 6
+            y = int(self._y(frame, lo, hi, price))
+            painter.drawLine(frame["left"], y, frame["left"] + frame["plot_w"], y)
+
+    def _va_band(self, painter, frame, lo, hi, va_low, va_high) -> None:
+        if va_high <= va_low:
+            return
+        y1 = self._y(frame, lo, hi, va_high)
+        y2 = self._y(frame, lo, hi, va_low)
+        painter.fillRect(frame["left"], int(min(y1, y2)), frame["plot_w"], max(int(abs(y2 - y1)), 1), QColor(212, 160, 23, 18))
+
+    def _hline(self, painter, frame, lo, hi, price, color: str, label: str) -> None:
+        if price <= 0 or not (lo <= price <= hi):
+            return
+        y = int(self._y(frame, lo, hi, price))
+        pen = QPen(QColor(color))
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.drawLine(frame["left"], y, frame["left"] + frame["plot_w"], y)
+        painter.setPen(QColor(color))
+        painter.setFont(mono(9))
+        painter.drawText(frame["left"] + frame["plot_w"] - 36, y - 11, 34, 12, Qt.AlignmentFlag.AlignRight, label)
+
+    def _axis(self, painter, frame, lo, hi, last: float) -> None:
+        painter.setFont(mono(10))
+        x = frame["axis_x"]
+        for index in range(7):
+            price = lo + (hi - lo) * index / 6
+            y = int(self._y(frame, lo, hi, price))
+            painter.setPen(QColor("#8B939F"))
+            painter.drawText(x + 4, y - 7, 64, 14, Qt.AlignmentFlag.AlignLeft, px(price))
+        if lo <= last <= hi:
+            y = int(self._y(frame, lo, hi, last))
+            painter.fillRect(x, y - 8, 68, 16, QColor("#D4A017"))
+            painter.setPen(QColor("#0A0C0F"))
+            painter.drawText(x + 2, y - 8, 64, 16, Qt.AlignmentFlag.AlignVCenter, px(last))
+
+    def _profile_rail(self, painter, frame, levels, poc, lo, hi) -> None:
+        if not levels or frame["profile_w"] <= 0:
+            return
+        rail_x = frame["left"] + frame["plot_w"]
+        painter.fillRect(rail_x, frame["top"], frame["profile_w"], frame["plot_h"], QColor("#111418"))
+        shown = [level for level in levels if lo <= level.price <= hi]
+        peak = max((level.total for level in shown), default=1) or 1
+        for level in shown:
+            y1 = self._y(frame, lo, hi, level.price + (hi - lo) / 80)
+            y2 = self._y(frame, lo, hi, level.price - (hi - lo) / 80)
+            height = max(int(abs(y2 - y1)) - 1, 2)
+            width = int((frame["profile_w"] - 8) * level.total / peak)
+            color = QColor("#D4A017") if abs(level.price - poc) <= 1e-9 else QColor("#3DDC97") if level.delta >= 0 else QColor("#F0616D")
+            painter.fillRect(rail_x + 2, int(min(y1, y2)), width, height, color)
 
 
 class ProfileStrip(QWidget):

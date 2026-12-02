@@ -6,6 +6,7 @@ from pathlib import Path
 
 from galaxy_cqt.core.risk import RiskLimits
 from galaxy_cqt.paths import app_data_dir
+from galaxy_cqt.ui.drawings import clean_book
 
 DEFAULT_WATCHLIST = [
     "BTC/USDT:USDT",
@@ -39,6 +40,7 @@ class AppConfig:
     show_vwap: bool = True
     show_position_lines: bool = True
     chart_engine: str = "web"  # web / qt
+    drawings: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         raw = asdict(self)
@@ -79,4 +81,5 @@ class AppConfig:
             data["margin_mode"] = "cross"
         if data["chart_engine"] not in ("web", "qt"):
             data["chart_engine"] = "web"
+        data["drawings"] = clean_book(data.get("drawings"))
         return cls(**data)

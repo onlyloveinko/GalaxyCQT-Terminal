@@ -119,6 +119,28 @@ def price_step(ref: float) -> float:
     return nice_step(ref * 0.0004)
 
 
+def column_ms(span_ms: int) -> int:
+    """按这段逐笔的时长选足迹列宽，短样本也能排出多列。"""
+    if span_ms <= 0:
+        return 15_000
+    target = max(int(span_ms) // 24, 5_000)
+    for step in (5_000, 15_000, 30_000, 60_000, 300_000, 900_000, 3_600_000):
+        if target <= step:
+            return step
+    return 3_600_000
+
+
+def bracket_ms_for(span_ms: int) -> int:
+    """逐笔盖满一个交易日时用 30 分钟括号，否则按覆盖长度缩小。"""
+    if span_ms >= 26 * 30 * 60_000:
+        return 30 * 60_000
+    target = max(int(span_ms) // 12, 15_000)
+    for step in (15_000, 30_000, 60_000, 300_000, 900_000, 1_800_000):
+        if target <= step:
+            return step
+    return 1_800_000
+
+
 def fit_step(low: float, high: float, ref: float, rows: int = 24) -> float:
     """按这段价格的实际波动选档位，避免几毛钱的成交被收成几十美元一格。"""
     span = max(float(high) - float(low), 0.0)

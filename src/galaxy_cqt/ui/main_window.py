@@ -221,6 +221,7 @@ class MainWindow(QMainWindow):
         self.watch.added.connect(self._add_symbol)
         self.chart.timeframe_changed.connect(self._timeframe)
         self.chart.hline_clicked.connect(self._hline)
+        self.chart.drawings_changed.connect(self._save_drawings)
         self.ticket.submitted.connect(self._submit)
         self.ticket.leverage_changed.connect(self._leverage)
         self.account.flatten.connect(lambda: self._flatten(None))
@@ -237,6 +238,7 @@ class MainWindow(QMainWindow):
         self.chart.vwap_btn.setChecked(cfg.show_vwap)
         self.chart._toggle_ema()
         self.chart._toggle_vwap()
+        self.chart.load_drawings(cfg.drawings.get(self.session.symbol, []))
         self.pos_lines.setChecked(cfg.show_position_lines)
         self.ticket.set_symbol(self.session.symbol)
         self.ticket.lev.setValue(cfg.leverage)
@@ -343,6 +345,7 @@ class MainWindow(QMainWindow):
     def _select_symbol(self, symbol: str) -> None:
         self.session.set_symbol(symbol)
         self.chart.set_symbol(symbol)
+        self.chart.load_drawings(self.session.cfg.drawings.get(symbol, []))
         self.ticket.set_symbol(symbol)
         self.tape.set_trades([])
         self.book.set_book(None, 0)
@@ -356,14 +359,20 @@ class MainWindow(QMainWindow):
         self.chart.set_timeframe(tf)
         self.session.set_timeframe(tf)
 
+    def _save_drawings(self, rows: list) -> None:
+        symbol = self.session.symbol
+        if rows:
+            self.session.cfg.drawings[symbol] = rows
+        else:
+            self.session.cfg.drawings.pop(symbol, None)
+        self.session.cfg.save()
+
     def _hline(self, price: float) -> None:
         key = self.session.symbol
         if price < 0:
             self.session.lines[key] = []
-        else:
+        elif price > 0:
             self.session.lines.setdefault(key, []).append(float(price))
-            self.chart.line_btn.setChecked(False)
-            self.chart._toggle_arm()
         self._price_lines()
 
     def _submit(self, req: OrderRequest) -> None:

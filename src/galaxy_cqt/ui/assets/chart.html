@@ -4,27 +4,60 @@
 <meta charset="utf-8" />
 <style>
   html, body { margin: 0; height: 100%; background: #0A0C0F; overflow: hidden; }
-  #c { position: absolute; inset: 0; }
+  #c { position: absolute; inset: 0; z-index: 1; }
+  #draw { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
   #legend {
-    position: absolute; z-index: 2; left: 8px; top: 4px;
+    position: absolute; z-index: 4; left: 12px; top: 8px;
     font-family: "IBM Plex Mono", ui-monospace, monospace;
-    font-size: 12px; line-height: 16px; color: #C5CAD3;
-    pointer-events: none;
+    font-size: 12px; line-height: 18px; color: #E6E8EB;
+    pointer-events: none; white-space: nowrap;
+  }
+  #label {
+    position: absolute; z-index: 5; display: none;
+    background: #111418; color: #E6E8EB; border: 1px solid #D4A017;
+    font-family: "IBM Plex Sans", sans-serif; font-size: 12px;
+    padding: 2px 6px; width: 160px;
   }
   .up { color: #3DDC97; }
   .dn { color: #F0616D; }
   .dim { color: #8B939F; }
+  .name { color: #E6E8EB; }
+  .amber { color: #D4A017; }
   #c a[href*="tradingview"], #tv-attr-logo { display: none !important; }
 </style>
 </head>
 <body>
-<div id="legend"></div>
 <div id="c"></div>
+<div id="legend"></div>
+<canvas id="draw"></canvas>
+<input id="label" />
 <script src="lightweight-charts.standalone.production.js"></script>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script>
 (function () {
-  const state = { lines: [], armed: false, bridge: null };
+  const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+  const TWO = { trend: 1, ray: 1, hray: 1, rect: 1, fib: 1, measure: 1 };
+  const state = {
+    lines: [], armed: false, bridge: null, bars: [], vol: new Map(),
+    symbol: "", tf: "", interval: 900, tool: "cross", magnet: false,
+    color: "#D4A017", drawings: [], selected: "", draft: null, hover: null, drag: null
+  };
+
+  function hk(sec, withDate) {
+    const text = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Hong_Kong",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: false
+    }).format(new Date(sec * 1000));
+    return withDate ? text.slice(5) : text.slice(11);
+  }
+
+  function fmt(value) {
+    const abs = Math.abs(Number(value) || 0);
+    const digits = abs >= 1000 ? 1 : abs >= 100 ? 2 : abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
+    return Number(value).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
   function boot(bridge) {
     state.bridge = bridge || null;
     const chart = LightweightCharts.createChart(document.getElementById("c"), {
@@ -41,16 +74,28 @@
       },
       crosshair: {
         mode: LightweightCharts.CrosshairMode.Normal,
-        vertLine: { color: "#D4A017", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#D4A017" },
-        horzLine: { color: "#D4A017", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#D4A017" }
+        vertLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#241E12" },
+        horzLine: { color: "#C5CAD3", width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: "#241E12" }
       },
-      rightPriceScale: { borderColor: "#2A2F38" },
-      timeScale: { borderColor: "#2A2F38", timeVisible: true, secondsVisible: false }
+      rightPriceScale: { borderColor: "#2A2F38", minimumWidth: 72 },
+      localization: { locale: "zh-CN", timeFormatter: (time) => hk(asSec(time), true) + " HKT" },
+      timeScale: {
+        borderColor: "#2A2F38",
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 8,
+        barSpacing: 8,
+        minBarSpacing: 3,
+        tickMarkFormatter: (time, type) => type < 3 ? hk(asSec(time), true).slice(0, 5) : hk(asSec(time), false)
+      },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }
     });
     const series = chart.addCandlestickSeries({
       upColor: "#3DDC97", downColor: "#F0616D",
       borderUpColor: "#3DDC97", borderDownColor: "#F0616D",
-      wickUpColor: "#3DDC97", wickDownColor: "#F0616D"
+      wickUpColor: "#3DDC97", wickDownColor: "#F0616D",
+      priceLineVisible: true
     });
     const volume = chart.addHistogramSeries({
       priceScaleId: "vol", priceFormat: { type: "volume" },
@@ -59,8 +104,8 @@
     const ema20 = chart.addLineSeries({ color: "#D4A017", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     const ema60 = chart.addLineSeries({ color: "#7E8C9A", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     const vwap = chart.addLineSeries({ color: "#C9842A", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
-    series.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.24 } });
+    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, borderVisible: false });
+    series.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.22 } });
     state.chart = chart;
     state.series = series;
     state.volume = volume;
@@ -68,27 +113,51 @@
     state.ema60 = ema60;
     state.vwap = vwap;
 
-    function legend(bar) {
-      if (!bar) return;
-      const up = bar.close >= bar.open;
-      const cls = up ? "up" : "dn";
-      const n = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
-      document.getElementById("legend").innerHTML =
-        "<span class='dim'>O</span> <span class='" + cls + "'>" + n(bar.open) + "</span> " +
-        "<span class='dim'>H</span> <span class='" + cls + "'>" + n(bar.high) + "</span> " +
-        "<span class='dim'>L</span> <span class='" + cls + "'>" + n(bar.low) + "</span> " +
-        "<span class='dim'>C</span> <span class='" + cls + "'>" + n(bar.close) + "</span>";
+    const canvas = document.getElementById("draw");
+    const label = document.getElementById("label");
+    const ctx = canvas.getContext("2d");
+
+    function asSec(time) {
+      if (typeof time === "number") return time;
+      if (time && typeof time.timestamp === "number") return time.timestamp;
+      return 0;
     }
+
+    function legend(bar) {
+      const node = document.getElementById("legend");
+      if (!bar) {
+        node.innerHTML = "<span class='name'>" + (state.symbol || "") + "</span> <span class='dim'>" + (state.tf || "") + "</span>";
+        return;
+      }
+      const idx = state.bars.findIndex((row) => row.time === bar.time);
+      const prev = idx > 0 ? state.bars[idx - 1] : null;
+      const up = bar.close >= (prev ? prev.close : bar.open);
+      const cls = up ? "up" : "dn";
+      const diff = prev ? bar.close - prev.close : bar.close - bar.open;
+      const pct = prev && prev.close ? diff / prev.close * 100 : 0;
+      const vol = state.vol.get(bar.time);
+      node.innerHTML =
+        "<span class='name'>" + (state.symbol || "—") + "</span> <span class='amber'>" + (state.tf || "") + "</span> " +
+        "<span class='dim'>O</span> <span class='" + cls + "'>" + fmt(bar.open) + "</span> " +
+        "<span class='dim'>H</span> <span class='" + cls + "'>" + fmt(bar.high) + "</span> " +
+        "<span class='dim'>L</span> <span class='" + cls + "'>" + fmt(bar.low) + "</span> " +
+        "<span class='dim'>C</span> <span class='" + cls + "'>" + fmt(bar.close) + "</span> " +
+        "<span class='" + cls + "'>" + (diff >= 0 ? "+" : "") + fmt(diff) + " (" + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%)</span>" +
+        (vol != null ? " <span class='dim'>Vol</span> <span class='dim'>" + fmt(vol) + "</span>" : "");
+    }
+
     chart.subscribeCrosshairMove((param) => {
       if (!param || !param.time || !param.seriesData) return;
       const bar = param.seriesData.get(series);
       if (bar) legend(bar);
     });
     chart.subscribeClick((param) => {
-      if (!state.armed || !param || !param.point) return;
+      if (!state.armed || state.tool !== "cross" || !param || !param.point) return;
       const price = series.coordinateToPrice(param.point.y);
       if (price && state.bridge && state.bridge.onChartClick) state.bridge.onChartClick(price);
     });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => paint());
+
     function dedup(rows) {
       const out = [];
       (rows || []).forEach((row) => {
@@ -98,15 +167,395 @@
       });
       return out;
     }
+
+    function timeAt(x) {
+      const direct = chart.timeScale().coordinateToTime(x);
+      if (typeof direct === "number") return direct;
+      const logical = chart.timeScale().coordinateToLogical(x);
+      if (logical == null || !state.bars.length) return null;
+      const last = state.bars[state.bars.length - 1];
+      return Math.round(last.time + (logical - (state.bars.length - 1)) * state.interval);
+    }
+
+    function nearestBar(x) {
+      let best = null;
+      let dist = 1e12;
+      state.bars.forEach((bar) => {
+        const bx = chart.timeScale().timeToCoordinate(bar.time);
+        if (bx == null) return;
+        const gap = Math.abs(bx - x);
+        if (gap < dist) { dist = gap; best = bar; }
+      });
+      return best;
+    }
+
+    function pointAt(x, y) {
+      let time = timeAt(x);
+      let price = series.coordinateToPrice(y);
+      if (time == null || price == null) return null;
+      if (state.magnet) {
+        const bar = nearestBar(x);
+        if (bar) {
+          time = bar.time;
+          price = [bar.open, bar.high, bar.low, bar.close].reduce((pick, value) => {
+            return Math.abs(value - price) < Math.abs(pick - price) ? value : pick;
+          }, bar.close);
+        }
+      }
+      return { time: time, price: price };
+    }
+
+    function xy(point) {
+      return {
+        x: chart.timeScale().timeToCoordinate(point.time),
+        y: series.priceToCoordinate(point.price)
+      };
+    }
+
+    function plotWidth() {
+      const width = chart.timeScale().width();
+      return width || canvas.clientWidth;
+    }
+
+    function emit() {
+      if (state.bridge && state.bridge.onDrawings) state.bridge.onDrawings(JSON.stringify(state.drawings));
+    }
+
+    function notifyTool(name) {
+      if (state.bridge && state.bridge.onTool) state.bridge.onTool(name);
+    }
+
+    function applyTool() {
+      const drawing = state.tool !== "cross";
+      canvas.style.pointerEvents = drawing ? "auto" : "none";
+      canvas.style.cursor = state.tool === "select" ? "default" : (state.tool === "cross" ? "default" : "crosshair");
+    }
+
+    function setTool(name, fromPy) {
+      state.tool = name || "cross";
+      state.draft = null;
+      state.hover = null;
+      label.style.display = "none";
+      applyTool();
+      paint();
+      if (!fromPy) notifyTool(state.tool);
+    }
+
+    function hit(x, y) {
+      for (let i = state.drawings.length - 1; i >= 0; i--) {
+        const item = state.drawings[i];
+        const pts = item.points.map(xy);
+        for (let p = 0; p < pts.length; p++) {
+          if (pts[p].x == null || pts[p].y == null) continue;
+          if (Math.abs(pts[p].x - x) <= 6 && Math.abs(pts[p].y - y) <= 6) return { id: item.id, which: p };
+        }
+        if (bodyHit(item, pts, x, y)) return { id: item.id, which: "body" };
+      }
+      return null;
+    }
+
+    function bodyHit(item, pts, x, y) {
+      if (item.type === "hline" && pts[0] && pts[0].y != null) return Math.abs(pts[0].y - y) <= 5;
+      if (item.type === "text" && pts[0] && pts[0].x != null) return Math.abs(pts[0].x - x) <= 40 && Math.abs(pts[0].y - y) <= 10;
+      if ((item.type === "rect" || item.type === "measure") && pts.length === 2 && pts[0].x != null && pts[1].x != null) {
+        const left = Math.min(pts[0].x, pts[1].x), right = Math.max(pts[0].x, pts[1].x);
+        const top = Math.min(pts[0].y, pts[1].y), bottom = Math.max(pts[0].y, pts[1].y);
+        return x >= left && x <= right && y >= top && y <= bottom;
+      }
+      if (pts.length === 2 && pts[0].x != null && pts[1].x != null) {
+        return segment(x, y, pts[0].x, pts[0].y, pts[1].x, pts[1].y) <= 5;
+      }
+      return false;
+    }
+
+    function segment(px, py, x0, y0, x1, y1) {
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = dx * dx + dy * dy;
+      if (len <= 1e-6) return Math.hypot(px - x0, py - y0);
+      const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / len));
+      return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+    }
+
+    function commit(item) {
+      item.id = "d" + Date.now().toString(36);
+      state.drawings.push(item);
+      state.selected = item.id;
+      state.draft = null;
+      state.hover = null;
+      emit();
+      paint();
+    }
+
+    function removeSelected() {
+      if (!state.selected) return;
+      state.drawings = state.drawings.filter((item) => item.id !== state.selected);
+      state.selected = "";
+      emit();
+      paint();
+    }
+
+    function paint() {
+      try {
+      const dpr = window.devicePixelRatio || 1;
+      const w = (state.pixel && state.pixel.w) || canvas.clientWidth || 300;
+      const h = (state.pixel && state.pixel.h) || canvas.clientHeight || 150;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const items = state.drawings.slice();
+      if (state.draft && state.draft.points.length) {
+        const preview = { type: state.draft.type, color: state.draft.color, text: state.draft.text, points: state.draft.points.slice(), id: "" };
+        if (state.hover && preview.points.length === 1 && TWO[preview.type]) preview.points.push(state.hover);
+        items.push(preview);
+      }
+      items.forEach((item) => stroke(item, item.id && item.id === state.selected));
+      state.err = "";
+      } catch (err) {
+        state.err = String(err && err.stack || err);
+      }
+    }
+
+    function stroke(item, selected) {
+      const pts = item.points.map(xy);
+      ctx.save();
+      ctx.strokeStyle = item.color || "#D4A017";
+      ctx.fillStyle = item.color || "#D4A017";
+      ctx.lineWidth = selected ? 1.6 : 1;
+      ctx.font = "11px 'IBM Plex Mono', monospace";
+      ctx.setLineDash(item.id ? [] : [4, 3]);
+      const plot = plotWidth();
+      if (item.type === "hline" && pts[0] && pts[0].y != null) {
+        line(0, pts[0].y, plot, pts[0].y);
+        tag(plot - 4, pts[0].y, fmt(item.points[0].price), item.color);
+      } else if (item.type === "hray" && pts[0] && pts[0].x != null && pts[0].y != null) {
+        line(pts[0].x, pts[0].y, plot, pts[0].y);
+      } else if (item.type === "trend" && ready(pts, 2)) {
+        line(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+      } else if (item.type === "ray" && ready(pts, 2)) {
+        const end = ray(pts[0].x, pts[0].y, pts[1].x, pts[1].y, plot, canvas.clientHeight);
+        line(pts[0].x, pts[0].y, end[0], end[1]);
+      } else if ((item.type === "rect" || item.type === "measure") && ready(pts, 2)) {
+        ctx.globalAlpha = 0.12;
+        ctx.fillRect(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        ctx.globalAlpha = 1;
+        ctx.strokeRect(pts[0].x, pts[0].y, pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (item.type === "measure") measureLabel(item, pts);
+      } else if (item.type === "fib" && ready(pts, 2)) {
+        fib(item, pts, plot);
+      } else if (item.type === "text" && pts[0] && pts[0].x != null) {
+        ctx.fillText(item.text || "文字", pts[0].x + 4, pts[0].y - 4);
+      }
+      if (selected) {
+        ctx.setLineDash([]);
+        pts.forEach((pt) => {
+          if (pt.x == null || pt.y == null) return;
+          ctx.strokeRect(pt.x - 3, pt.y - 3, 6, 6);
+        });
+      }
+      ctx.restore();
+    }
+
+    function ready(pts, n) {
+      if (pts.length < n) return false;
+      return pts.slice(0, n).every((pt) => pt.x != null && pt.y != null);
+    }
+
+    function line(x0, y0, x1, y1) {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+
+    function tag(x, y, text, color) {
+      const width = ctx.measureText(text).width + 8;
+      ctx.fillStyle = "#111418";
+      ctx.fillRect(x - width, y - 8, width, 14);
+      ctx.fillStyle = color || "#D4A017";
+      ctx.fillText(text, x - width + 4, y + 3);
+    }
+
+    function ray(x0, y0, x1, y1, right, bottom) {
+      const dx = x1 - x0, dy = y1 - y0;
+      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return [x1, y1];
+      let t = 1e12;
+      if (dx > 0) t = Math.min(t, (right - x0) / dx);
+      else if (dx < 0) t = Math.min(t, (0 - x0) / dx);
+      if (dy > 0) t = Math.min(t, (bottom - y0) / dy);
+      else if (dy < 0) t = Math.min(t, (0 - y0) / dy);
+      t = Math.max(t, 1);
+      return [x0 + dx * t, y0 + dy * t];
+    }
+
+    function fib(item, pts, plot) {
+      const a = item.points[0].price, b = item.points[1].price;
+      FIB.forEach((ratio) => {
+        const price = b + (a - b) * ratio;
+        const y = series.priceToCoordinate(price);
+        if (y == null) return;
+        ctx.globalAlpha = ratio === 0.5 || ratio === 0.618 ? 1 : 0.85;
+        line(0, y, plot, y);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = item.color || "#D4A017";
+        ctx.fillText(ratio.toFixed(3), 8, y - 3);
+      });
+    }
+
+    function measureLabel(item, pts) {
+      const dp = item.points[1].price - item.points[0].price;
+      const pct = item.points[0].price ? dp / item.points[0].price * 100 : 0;
+      const bars = state.interval ? Math.round(Math.abs(item.points[1].time - item.points[0].time) / state.interval) : 0;
+      const text = (dp >= 0 ? "+" : "") + fmt(dp) + "  " + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%  " + bars + " 根";
+      const x = Math.min(pts[0].x, pts[1].x) + 6;
+      const y = Math.min(pts[0].y, pts[1].y) + 14;
+      ctx.fillStyle = "#E6E8EB";
+      ctx.fillText(text, x, y);
+    }
+
+    canvas.addEventListener("mousedown", (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = ev.clientX - box.left, y = ev.clientY - box.top;
+      if (state.tool === "select") {
+        const found = hit(x, y);
+        state.selected = found ? found.id : "";
+        if (found) {
+          const item = state.drawings.find((row) => row.id === found.id);
+          state.drag = { id: found.id, which: found.which, x: x, y: y, points: JSON.parse(JSON.stringify(item.points)) };
+        } else {
+          const range = chart.timeScale().getVisibleLogicalRange();
+          state.drag = { pan: true, x: x, range: range };
+        }
+        paint();
+        return;
+      }
+      const point = pointAt(x, y);
+      if (!point) return;
+      if (!TWO[state.tool] && state.tool !== "hline" && state.tool !== "text") return;
+      if (state.tool === "hline") {
+        commit({ type: "hline", color: state.color, text: "", points: [point] });
+        return;
+      }
+      if (state.tool === "text") {
+        label.style.display = "block";
+        label.style.left = x + "px";
+        label.style.top = (y - 22) + "px";
+        label.value = "";
+        label.focus();
+        state.draft = { type: "text", color: state.color, text: "", points: [point] };
+        return;
+      }
+      if (!state.draft) state.draft = { type: state.tool, color: state.color, text: "", points: [point] };
+      else {
+        commit({ type: state.draft.type, color: state.color, text: "", points: [state.draft.points[0], point] });
+      }
+    });
+
+    canvas.addEventListener("mousemove", (ev) => {
+      const box = canvas.getBoundingClientRect();
+      const x = ev.clientX - box.left, y = ev.clientY - box.top;
+      if (state.drag && state.drag.pan && state.drag.range) {
+        const slot = chart.options().timeScale.barSpacing || 8;
+        const shift = (x - state.drag.x) / slot;
+        chart.timeScale().setVisibleLogicalRange({
+          from: state.drag.range.from - shift,
+          to: state.drag.range.to - shift
+        });
+        return;
+      }
+      if (state.drag && !state.drag.pan) {
+        const item = state.drawings.find((row) => row.id === state.drag.id);
+        const now = pointAt(x, y);
+        const origin = pointAt(state.drag.x, state.drag.y);
+        if (item && now && origin) {
+          if (state.drag.which === "body") {
+            const dt = now.time - origin.time;
+            const dp = now.price - origin.price;
+            item.points = state.drag.points.map((pt) => ({ time: pt.time + dt, price: pt.price + dp }));
+          } else {
+            item.points = state.drag.points.map((pt, index) => index === state.drag.which ? now : pt);
+          }
+          paint();
+        }
+        return;
+      }
+      if (state.draft && TWO[state.draft.type]) {
+        state.hover = pointAt(x, y);
+        paint();
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (state.drag && !state.drag.pan) emit();
+      state.drag = null;
+    });
+
+    canvas.addEventListener("wheel", (ev) => {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range) return;
+      ev.preventDefault();
+      const factor = ev.deltaY > 0 ? 1.15 : 0.87;
+      const center = (range.from + range.to) / 2;
+      const half = Math.max((range.to - range.from) / 2 * factor, 8);
+      chart.timeScale().setVisibleLogicalRange({ from: center - half, to: center + half });
+    }, { passive: false });
+
+    label.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        label.style.display = "none";
+        state.draft = null;
+        return;
+      }
+      if (ev.key !== "Enter" || !state.draft) return;
+      const text = label.value.trim();
+      label.style.display = "none";
+      if (text) commit({ type: "text", color: state.color, text: text, points: state.draft.points.slice(0, 1) });
+      state.draft = null;
+    });
+
+    window.addEventListener("keydown", (ev) => {
+      if (ev.target === label) return;
+      if (ev.key === "Escape") setTool("cross", false);
+      if (ev.key === "Delete" || ev.key === "Backspace") removeSelected();
+    });
+
+    function resizeCanvas() {
+      paint();
+    }
+    window.addEventListener("resize", resizeCanvas);
+
     window.desk = {
       setCandles(rows) {
         const data = dedup(rows);
+        state.bars = data;
+        if (data.length >= 2) state.interval = Math.max(data[data.length - 1].time - data[data.length - 2].time, 1);
         series.setData(data);
-        if (data.length) legend(data[data.length - 1]);
+        if (data.length) {
+          const last = data[data.length - 1];
+          legend(last);
+          series.applyOptions({ priceLineColor: last.close >= last.open ? "#3DDC97" : "#F0616D" });
+        }
+        paint();
       },
-      updateCandle(row) { try { series.update(row); legend(row); } catch (e) { series.setData([row]); } },
-      setVolume(rows) { volume.setData(dedup(rows)); },
-      updateVolume(row) { try { volume.update(row); } catch (e) {} },
+      updateCandle(row) {
+        try { series.update(row); } catch (e) { series.setData([row]); }
+        const idx = state.bars.findIndex((bar) => bar.time === row.time);
+        if (idx >= 0) state.bars[idx] = row;
+        else state.bars.push(row);
+        legend(row);
+        series.applyOptions({ priceLineColor: row.close >= row.open ? "#3DDC97" : "#F0616D" });
+        paint();
+      },
+      setVolume(rows) {
+        const data = dedup(rows);
+        state.vol = new Map(data.map((row) => [row.time, row.value]));
+        volume.setData(data);
+      },
+      updateVolume(row) { try { volume.update(row); state.vol.set(row.time, row.value); } catch (e) {} },
       setLine(name, rows) { if (state[name]) state[name].setData(dedup(rows)); },
       updateLine(name, row) { if (state[name] && row) { try { state[name].update(row); } catch (e) {} } },
       setVisible(name, on) { if (state[name]) state[name].applyOptions({ visible: !!on }); },
@@ -122,11 +571,42 @@
         }));
       },
       setArmed(on) { state.armed = !!on; },
-      resize(w, h) { chart.applyOptions({ width: w, height: h }); },
-      fit() { chart.timeScale().fitContent(); }
+      setMeta(symbol, tf) { state.symbol = symbol || ""; state.tf = tf || ""; legend(state.bars.length ? state.bars[state.bars.length - 1] : null); },
+      setTool(name) { setTool(name || "cross", true); },
+      setMagnet(on) { state.magnet = !!on; },
+      setColor(color) { state.color = color || "#D4A017"; },
+      setDrawings(rows) {
+        state.drawings = Array.isArray(rows) ? rows : [];
+        paint();
+      },
+      removeSelected() { removeSelected(); },
+      debug() {
+        const item = state.drawings[0];
+        let sample = null;
+        if (item) {
+          const pt = xy(item.points[0]);
+          sample = { t: item.points[0].time, p: item.points[0].price, x: pt.x, y: pt.y };
+        }
+        return JSON.stringify({
+          n: state.drawings.length,
+          bars: state.bars.length,
+          err: state.err || "",
+          w: canvas.clientWidth,
+          h: canvas.clientHeight,
+          sample: sample
+        });
+      },
+      resize(w, h) {
+        state.pixel = { w: Math.max(w, 1), h: Math.max(h, 1) };
+        chart.applyOptions({ width: state.pixel.w, height: state.pixel.h });
+        paint();
+      },
+      fit() { chart.timeScale().fitContent(); paint(); }
     };
+    applyTool();
     if (bridge && bridge.onReady) bridge.onReady();
   }
+
   if (window.qt && window.qt.webChannelTransport) {
     new QWebChannel(qt.webChannelTransport, (channel) => boot(channel.objects.bridge));
   } else {

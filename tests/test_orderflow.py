@@ -1,7 +1,9 @@
 from galaxy_cqt.core.models import Book, TradePrint
 from galaxy_cqt.core.orderflow import (
     book_heatmap,
+    bracket_ms_for,
     build_footprints,
+    column_ms,
     fit_step,
     gex_book,
     price_step,
@@ -107,3 +109,10 @@ def test_gex_dealer_short_sign_and_flip():
     assert book.call_wall == 110
     assert book.flip is not None
     assert 90 < book.flip <= 110
+
+
+def test_column_and_bracket_follow_the_print_span():
+    assert column_ms(20_000) == 5_000
+    assert column_ms(10 * 60_000) == 30_000
+    assert bracket_ms_for(26 * 30 * 60_000) == 30 * 60_000
+    assert bracket_ms_for(60_000) == 15_000

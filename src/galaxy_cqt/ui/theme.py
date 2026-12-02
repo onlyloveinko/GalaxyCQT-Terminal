@@ -166,6 +166,25 @@ QPushButton#flat:checked {{
   color: {AMBER};
   border-bottom: 2px solid {AMBER};
 }}
+QPushButton#tool {{
+  background: transparent;
+  border: none;
+  border-left: 2px solid transparent;
+  color: #C5CAD3;
+  padding: 2px 4px;
+  min-width: 40px;
+  max-width: 48px;
+  min-height: 18px;
+  font-size: 11px;
+}}
+QPushButton#tool:checked {{
+  color: {AMBER};
+  background: {RAISED};
+  border-left: 2px solid {AMBER};
+}}
+QPushButton#tool:hover {{
+  color: {TEXT};
+}}
 QPushButton#buy {{
   background: #143028;
   color: {GREEN};
