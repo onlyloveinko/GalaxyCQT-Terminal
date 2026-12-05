@@ -228,7 +228,7 @@ pyinstaller packaging/galaxy-cqt.spec
 
 ## English
 
-Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) 2.1.0 is a desktop terminal for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) 2.1.0 is a desktop program for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. It is Python and PySide6, not a website. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
 
 ![GalaxyCQT Terminal desk on OKX public data, with a local demo fill](docs/images/desk.png)
 
@@ -239,6 +239,8 @@ pip install -e ".[dev]"
 galaxy-cqt
 ```
 
-Five workspaces remember their own panels: 看盘, 足迹, 短线, 回测, and 账户. On 看盘 the candle chart keeps a footprint rail on its right, with aggressive sells on the left of each cell and aggressive buys on the right. 足迹 moves that footprint into the chart and hides the rail, so the same prints are not drawn twice. 短线 and 回测 hide the rail. The footprint workspace's lower pane holds public liquidations, Hong Kong session volume, an OKX options GEX estimate under a dealer-short assumption, and order-book depth. The heatmap mode is the visible book, not a liquidation map. This process keeps prints for up to eight symbols. Backtests fill on the next bar's open. There is no look-ahead. Quantity is not sized from account risk.
+The window title is GalaxyCQT Terminal. Five workspaces remember their own panels: 看盘, 足迹, 短线, 回测, and 账户. On 看盘 the candle chart keeps a footprint rail on its right, with aggressive sells on the left of each cell and aggressive buys on the right. 足迹 moves that footprint into the chart and hides the rail, so the same prints are not drawn twice. 短线 and 回测 hide the rail. The footprint workspace's lower pane holds public liquidations, Hong Kong session volume, an OKX options GEX estimate under a dealer-short assumption, and order-book depth. The heatmap mode is the visible book, not a liquidation map. This process keeps prints for up to eight symbols. Backtests fill on the next bar's open. There is no look-ahead. Quantity is not sized from account risk.
+
+The chart, footprint rail, book, and tape sit in one splitter, so they resize along that bar and do not move to another edge. The watchlist, order ticket, account, context, and blotter are the panels you drag by the title. Interface text is IBM Plex Sans and prices are IBM Plex Mono. Those files have no Chinese glyphs, so Chinese falls back to the system font.
 
 On Windows, `pyinstaller packaging/galaxy-cqt.spec` builds `dist/GalaxyCQT/GalaxyCQT.exe`. The rest of this file is the full guide in Chinese.
