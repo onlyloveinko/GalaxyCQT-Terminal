@@ -31,6 +31,7 @@ from galaxy_cqt.core.orderflow import (
 from galaxy_cqt.exchanges.symbols import TF_MS, base_asset
 from galaxy_cqt.ui.formatters import px, qty
 from galaxy_cqt.ui.theme import mono
+from galaxy_cqt.ui.viewport import apply_price_window, slice_columns
 
 _HK = ZoneInfo("Asia/Hong_Kong")
 
@@ -82,15 +83,70 @@ class FlowChart(QWidget):
         super().__init__(parent)
         self.mode = "footprint"
         self.snap: dict | None = None
-        self.setMinimumHeight(240)
+        self._zoom = 1.0
+        self._price_offset = 0.0
+        self._col_shift = 0.0
+        self._span = 1.0
+        self._drag = None
+        self._symbol = ""
+        self.setMinimumHeight(80)
+        self.setMinimumWidth(160)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self.update()
 
     def set_snapshot(self, snap: dict) -> None:
+        symbol = (snap or {}).get("symbol") or ""
+        if symbol != self._symbol:
+            self._symbol = symbol
+            self._reset_view()
         self.snap = snap
         self.update()
+
+    def _reset_view(self) -> None:
+        self._zoom = 1.0
+        self._price_offset = 0.0
+        self._col_shift = 0.0
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag is None:
+            return
+        pos = event.position()
+        dx = pos.x() - self._drag.x()
+        dy = pos.y() - self._drag.y()
+        self._drag = pos
+        self._col_shift = max(0.0, self._col_shift + dx / 56.0)
+        self._price_offset += -dy / max(self.height() - 52, 1) * self._span
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self._reset_view()
+        self.update()
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        steps = event.angleDelta().y() / 120.0 or event.angleDelta().x() / 120.0
+        if steps:
+            self._zoom = min(6.0, max(0.5, self._zoom * (1.12 ** steps)))
+            self.update()
+        event.accept()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -115,7 +171,8 @@ class FlowChart(QWidget):
         last = snap.get("last") or trades[-1].price
         prices = [item.price for item in trades]
         step = fit_step(min(prices), max(prices), last, rows=28)
-        bars = build_footprints(trades, step_ms, step, limit=36)
+        bars = build_footprints(trades, step_ms, step, limit=180)
+        bars = slice_columns(bars, max(4, int(round(24 / self._zoom))), self._col_shift)
         levels = volume_profile(trades, step)
         poc, va_low, va_high = value_area(levels, 0.70)
         title = f"足迹  {_dur(step_ms)}一列  覆盖 {_dur(span)}  主动买 × 主动卖"
@@ -156,6 +213,8 @@ class FlowChart(QWidget):
         lo, hi = grid.prices[0], grid.prices[-1]
         if hi <= lo:
             hi = lo + 1
+        data_lo, data_hi = lo, hi
+        lo, hi, self._span = apply_price_window(lo, hi, self._zoom, self._price_offset)
         peak = max((value for column in grid.values for value in column), default=0) or 1
         painter.setPen(QColor("#8B939F"))
         painter.setFont(mono(11))
@@ -163,14 +222,23 @@ class FlowChart(QWidget):
         self._grid(painter, frame, lo, hi)
         cols = len(grid.values)
         slot = frame["plot_w"] / cols
-        row_h = frame["plot_h"] / len(grid.prices)
+        price_step = (data_hi - data_lo) / max(len(grid.prices) - 1, 1)
+
+        def y_of(price: float) -> float:
+            return frame["top"] + (hi - price) / (hi - lo) * frame["plot_h"]
+
         for c, column in enumerate(grid.values):
             for r, value in enumerate(column):
                 if value <= 0:
                     continue
+                y1 = y_of(grid.prices[r] + price_step / 2)
+                y2 = y_of(grid.prices[r] - price_step / 2)
+                top_y = min(y1, y2)
+                height = max(abs(y2 - y1), 2)
+                if top_y > frame["top"] + frame["plot_h"] or top_y + height < frame["top"]:
+                    continue
                 alpha = int(70 + 185 * (value / peak) ** 0.45)
-                y = frame["top"] + (len(grid.prices) - 1 - r) * row_h
-                painter.fillRect(int(frame["left"] + c * slot), int(y), max(int(slot), 2), max(int(row_h), 2), QColor(76, 154, 255, alpha))
+                painter.fillRect(int(frame["left"] + c * slot), int(top_y), max(int(slot), 2), int(height), QColor(76, 154, 255, alpha))
         self._axis(painter, frame, lo, hi, snap.get("last") or hi)
         painter.setPen(QColor("#6B7380"))
         painter.setFont(mono(10))
@@ -189,6 +257,7 @@ class FlowChart(QWidget):
         hi = max(prices) + step
         if hi <= lo:
             hi = lo + step
+        lo, hi, self._span = apply_price_window(lo, hi, self._zoom, self._price_offset)
         frame = self._frame(profile=True)
         painter.setPen(QColor("#8B939F"))
         painter.setFont(mono(11))
@@ -240,6 +309,7 @@ class FlowChart(QWidget):
         lo, hi = lo - pad, hi + pad
         if hi <= lo:
             hi = lo + 1
+        lo, hi, self._span = apply_price_window(lo, hi, self._zoom, self._price_offset)
         painter.setPen(QColor("#8B939F"))
         painter.setFont(mono(11))
         painter.drawText(8, 16, title)
@@ -392,11 +462,64 @@ class OrderFlowRail(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.snap: dict | None = None
-        self.setMinimumWidth(200)
+        self._zoom = 1.0
+        self._price_offset = 0.0
+        self._col_shift = 0.0
+        self._span = 1.0
+        self._drag = None
+        self._symbol = ""
+        self.setMinimumWidth(96)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def set_snapshot(self, snap: dict) -> None:
+        symbol = (snap or {}).get("symbol") or ""
+        if symbol != self._symbol:
+            self._symbol = symbol
+            self._zoom = 1.0
+            self._price_offset = 0.0
+            self._col_shift = 0.0
         self.snap = snap
         self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag is None:
+            return
+        pos = event.position()
+        dx = pos.x() - self._drag.x()
+        dy = pos.y() - self._drag.y()
+        self._drag = pos
+        self._col_shift = max(0.0, self._col_shift + dx / 64.0)
+        self._price_offset += -dy / max(self.height() - 56, 1) * self._span
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self._zoom = 1.0
+        self._price_offset = 0.0
+        self._col_shift = 0.0
+        self.update()
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        steps = event.angleDelta().y() / 120.0 or event.angleDelta().x() / 120.0
+        if steps:
+            self._zoom = min(6.0, max(0.5, self._zoom * (1.12 ** steps)))
+            self.update()
+        event.accept()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -405,8 +528,10 @@ class OrderFlowRail(QWidget):
         if len(trades) < 2:
             _empty(painter, self.rect(), "订单流在图右侧。正在回补逐笔，凑够多列才画。")
             return
-        columns = max(6, min(10, int((self.width() - 80) / 78)))
-        bars, step, step_ms = footprint_board(trades, columns=columns, rows=16)
+        columns = max(4, min(12, int((self.width() - 70) / 72)))
+        visible = max(3, int(round(columns / self._zoom)))
+        bars, step, step_ms = footprint_board(trades, columns=max(visible + 24, 36), rows=max(12, int(16 * self._zoom)))
+        bars = slice_columns(bars, visible, self._col_shift)
         if len(bars) < 2 or step <= 0:
             _empty(painter, self.rect(), "逐笔还挤在同一时刻，订单流需要多列。")
             return
@@ -419,6 +544,7 @@ class OrderFlowRail(QWidget):
         hi = max(prices) + step
         if hi <= lo:
             hi = lo + step
+        lo, hi, self._span = apply_price_window(lo, hi, self._zoom, self._price_offset)
         span = bars[-1].ts - bars[0].ts
         painter.setPen(QColor("#8B939F"))
         painter.setFont(mono(11))

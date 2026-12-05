@@ -20,7 +20,7 @@ ACCENT = TOKENS.accent
 
 QSS = f"""
 * {{
-  font-family: "IBM Plex Sans";
+  font-family: "Alibaba PuHuiTi 3.0", "阿里巴巴普惠体 3.0", "IBM Plex Sans";
   font-size: 12px;
 }}
 QMainWindow, QWidget {{
@@ -70,7 +70,7 @@ QDockWidget {{
 }}
 QDockWidget::title {{
   background: {PANEL};
-  padding: 3px 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid {LINE};
   text-align: left;
 }}
@@ -235,6 +235,15 @@ QCheckBox {{
 QSplitter::handle {{
   background: {LINE};
 }}
+QSplitter::handle:horizontal {{
+  width: 5px;
+}}
+QSplitter::handle:vertical {{
+  height: 5px;
+}}
+QSplitter::handle:hover {{
+  background: {ACCENT};
+}}
 QScrollBar:vertical {{
   background: {CANVAS};
   width: 10px;
@@ -278,28 +287,46 @@ QGroupBox::title {{
 """
 
 
+_LOADED: list[str] = []
+
+
+def font_families() -> list[str]:
+    names = [TOKENS.font_sans, "阿里巴巴普惠体 3.0", *_LOADED, "IBM Plex Sans", "IBM Plex Mono"]
+    seen: list[str] = []
+    for name in names:
+        if name and name not in seen:
+            seen.append(name)
+    return seen
+
+
 def load_fonts() -> None:
     folder = font_dir()
     if not folder.exists():
         return
+    found: list[str] = []
     for path in sorted(folder.glob("*.ttf")):
-        QFontDatabase.addApplicationFont(str(path))
+        font_id = QFontDatabase.addApplicationFont(str(path))
+        if font_id < 0:
+            continue
+        found.extend(QFontDatabase.applicationFontFamilies(font_id))
+    _LOADED[:] = found
 
 
-def mono(size: int = 12, medium: bool = False) -> QFont:
-    font = QFont("IBM Plex Mono")
-    font.setPixelSize(size)
-    font.setStyleHint(QFont.StyleHint.Monospace)
-    if medium:
-        font.setWeight(QFont.Weight.Medium)
-    return font
-
-
-def sans(size: int = 12, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    font = QFont("IBM Plex Sans")
+def _font(size: int, weight: QFont.Weight) -> QFont:
+    font = QFont()
+    font.setFamilies(font_families())
     font.setPixelSize(size)
     font.setWeight(weight)
     return font
+
+
+def mono(size: int = 12, medium: bool = False) -> QFont:
+    weight = QFont.Weight.Medium if medium else QFont.Weight.Normal
+    return _font(size, weight)
+
+
+def sans(size: int = 12, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    return _font(size, weight)
 
 
 def apply_theme(app: QApplication) -> None:

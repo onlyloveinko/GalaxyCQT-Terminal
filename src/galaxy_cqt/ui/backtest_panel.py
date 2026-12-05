@@ -56,8 +56,8 @@ class EquityChart(QWidget):
         super().__init__(parent)
         self.curve: list[tuple[int, float]] = []
         self.dd: list[tuple[int, float]] = []
-        self.setMinimumHeight(120)
-        self.setMinimumWidth(280)
+        self.setMinimumHeight(72)
+        self.setMinimumWidth(160)
 
     def set_result(self, curve, dd) -> None:
         self.curve = list(curve or [])

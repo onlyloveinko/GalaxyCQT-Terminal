@@ -2,7 +2,7 @@
 
 缩写 GalaxyCQT Terminal。简称_缩写是「GalaxyCQT Terminal」。这是 USDT 本位永续合约交易台，给看盘、模拟下单和回测用。
 
-当前版本 2.1.0。演示和模拟在本机撮合，不需要 API 密钥。实盘默认不能发单，交易菜单里「允许发单」并输入 ARM 之后，才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
+当前版本 2.2.0。演示和模拟在本机撮合，不需要 API 密钥。实盘默认不能发单，交易菜单里「允许发单」并输入 ARM 之后，才经 CCXT 发单。样本策略只说明接口，不构成收益承诺。
 
 下面这张图是演示模式连上 OKX 公开行情后的盘面。底栏那笔 0.01 BTC 多仓是本机模拟市价买入，没有发到交易所。
 
@@ -20,7 +20,7 @@
 
 图左侧是画线工具，画法和 TradingView 一样锁在时间和价格上：十字线、选择、趋势线、射线、水平线、水平射线、矩形、斐波那契回撤、文字、测量。磁铁会吸到最近一根 K 线的开高低收。选中后可以拖端点，Delete 删除，清除只清当前合约。画线写进本机配置，换周期还在。足迹、TPO 和热力图用同一套价格轴，买卖拆分只来自真实逐笔。
 
-界面底色 `#0B0F14`，面板 `#111821`，强调色 `#4C9AFF`。涨 `#26C281`，跌 `#F05B64`。文字是 IBM Plex Sans，价格和数量是 IBM Plex Mono。字体按 SIL Open Font License 随程序分发。
+界面底色 `#0B0F14`，面板 `#111821`，强调色 `#4C9AFF`。涨 `#26C281`，跌 `#F05B64`。文字用阿里巴巴普惠体 3.0。拖标题栏可以把图表、订单流、盘口、自选、委托和底栏换到上下左右。盘口里面的分割条分开盘口和逐笔。足迹图和右侧订单流按住拖动平移，滚轮缩放，双击回到默认视野。
 
 ## 安装
 
@@ -228,7 +228,9 @@ pyinstaller packaging/galaxy-cqt.spec
 
 ## English
 
-Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) 2.1.0 is a desktop program for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. It is Python and PySide6, not a website. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
+Galaxy CryptoQuantandTrading Terminal (GalaxyCQT Terminal) 2.2.0 is a desktop program for USDT-margined perpetual futures on Binance USDT-M, Bybit linear, and OKX SWAP. It is Python and PySide6, not a website. Demo and paper trading fill locally from public market data and need no API keys. Live trading cannot send orders until you choose 允许发单 and type `ARM`. Each live order asks again. Sample strategies explain the interface. They are not an edge.
+
+Drag a panel title to move the chart, footprint rail, book, watchlist, ticket, or bottom blotter to any edge. The splitter inside the book separates the ladder and the tape. On a footprint, drag to pan, scroll to zoom, and double-click to reset. The UI font is Alibaba PuHuiTi 3.0.
 
 ![GalaxyCQT Terminal desk on OKX public data, with a local demo fill](docs/images/desk.png)
 

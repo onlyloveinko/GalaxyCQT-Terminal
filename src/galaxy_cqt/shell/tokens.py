@@ -26,8 +26,8 @@ class Tokens:
     font_dense: int = 11
     font_ui: int = 12
     font_title: int = 13
-    font_sans: str = "IBM Plex Sans"
-    font_mono: str = "IBM Plex Mono"
+    font_sans: str = "Alibaba PuHuiTi 3.0"
+    font_mono: str = "Alibaba PuHuiTi 3.0"
 
 
 TOKENS = Tokens()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPainter
-from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMainWindow, QSplitter, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMainWindow, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout, QWidget
 
 from galaxy_cqt.core.models import OrderRequest, now_ms
 from galaxy_cqt.exchanges.paper import PaperBroker
@@ -42,6 +42,7 @@ class MainWindow(QMainWindow):
         self._status_until = 0
         self.setWindowTitle("GalaxyCQT Terminal")
         self.resize(1440, 900)
+        self._fitted = False
         self._build_chrome()
         self._build_docks()
         self._build_menu()
@@ -73,19 +74,21 @@ class MainWindow(QMainWindow):
         self.bottom.addWidget(self.blotter)
         self.bottom.addWidget(self.flow_board)
         self.bottom.addWidget(self.backtest)
-        center = QSplitter(Qt.Orientation.Horizontal)
-        book_tape = QSplitter(Qt.Orientation.Vertical)
-        book_tape.addWidget(self.book)
-        book_tape.addWidget(self.tape)
-        book_tape.setSizes([340, 180])
-        center.addWidget(self.chart)
-        center.addWidget(self.orderflow)
-        center.addWidget(book_tape)
-        center.setSizes([860, 280, 260])
+        for panel in (self.chart, self.book, self.tape, self.watch, self.ticket, self.account, self.orderflow, self.bottom):
+            panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        holder = QWidget()
+        holder.setMinimumSize(0, 0)
+        holder.setMaximumSize(0, 0)
         self.inner = QMainWindow()
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setDockNestingEnabled(True)
-        self.inner.setCentralWidget(center)
+        self.inner.setDockOptions(
+            QMainWindow.DockOption.AnimatedDocks
+            | QMainWindow.DockOption.AllowNestedDocks
+            | QMainWindow.DockOption.AllowTabbedDocks
+            | QMainWindow.DockOption.GroupedDragging
+        )
+        self.inner.setCentralWidget(holder)
         self.header = HeaderBar()
         self.nav = WorkspaceBar()
         self.context = QLabel("上下文")
@@ -120,17 +123,54 @@ class MainWindow(QMainWindow):
 
     def _build_docks(self) -> None:
         self.docks = DockRegistry(self.inner)
+        self.chart_dock = self.docks.register("chart", "图表", self.chart, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.watch_dock = self.docks.register("watch", "自选", self.watch, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.inner.splitDockWidget(self.watch_dock, self.chart_dock, Qt.Orientation.Horizontal)
+        self.orderflow_dock = self.docks.register("orderflow", "订单流", self.orderflow, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.inner.splitDockWidget(self.chart_dock, self.orderflow_dock, Qt.Orientation.Horizontal)
+        book_tape = QSplitter(Qt.Orientation.Vertical)
+        book_tape.setHandleWidth(6)
+        book_tape.setChildrenCollapsible(False)
+        book_tape.addWidget(self.book)
+        book_tape.addWidget(self.tape)
+        book_tape.setSizes([340, 180])
+        self.book_dock = self.docks.register("book", "盘口", book_tape, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.inner.splitDockWidget(self.orderflow_dock, self.book_dock, Qt.Orientation.Horizontal)
         self.ticket_dock = self.docks.register("ticket", "委托", self.ticket, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.inner.splitDockWidget(self.book_dock, self.ticket_dock, Qt.Orientation.Horizontal)
         self.account_dock = self.docks.register("account", "账户", self.account, Qt.DockWidgetArea.RightDockWidgetArea)
         self.context_dock = self.docks.register("context", "上下文", self.context, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.inner.splitDockWidget(self.ticket_dock, self.account_dock, Qt.Orientation.Vertical)
         self.inner.tabifyDockWidget(self.account_dock, self.context_dock)
         self.account_dock.raise_()
-        self.watch.setMinimumWidth(220)
-        self.ticket.setMinimumWidth(300)
-        self.blotter.setMinimumHeight(160)
+        self.blotter_dock = self.docks.register("blotter", "成交与持仓", self.bottom, Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.watch.setMinimumWidth(96)
+        self.ticket.setMinimumWidth(140)
+        self.blotter.setMinimumHeight(72)
+        self.bottom.setMinimumHeight(72)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._fitted:
+            return
+        self._fitted = True
+        item = self.workspace_book.get(self.session.cfg.workspace_id)
+        if item.state:
+            return
+        QTimer.singleShot(0, self._fit_default_docks)
+
+    def _fit_default_docks(self) -> None:
+        width = max(self.inner.width(), 1)
+        height = max(self.inner.height(), 1)
+        blotter_h = min(190, max(96, height // 5))
+        self.inner.resizeDocks([self.blotter_dock], [blotter_h], Qt.Orientation.Vertical)
+        self.inner.resizeDocks(
+            [self.watch_dock, self.chart_dock, self.orderflow_dock, self.book_dock, self.ticket_dock],
+            [int(width * 0.13), int(width * 0.40), int(width * 0.16), int(width * 0.15), int(width * 0.16)],
+            Qt.Orientation.Horizontal,
+        )
+        body = max(height - blotter_h, 160)
+        self.inner.resizeDocks([self.ticket_dock, self.account_dock], [int(body * 0.58), int(body * 0.42)], Qt.Orientation.Vertical)
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("文件")
@@ -345,7 +385,7 @@ class MainWindow(QMainWindow):
         if previous != workspace_id and previous in self.workspace_book.items:
             self._remember_workspace(previous)
         item = self.workspace_book.get(workspace_id)
-        if item.state:
+        if item.state and self._state_has_chart(item.state):
             try:
                 self.inner.restoreState(QByteArray.fromHex(item.state.encode("ascii")))
             except ValueError:
@@ -372,6 +412,12 @@ class MainWindow(QMainWindow):
         if persist:
             self.session.cfg.save()
 
+    def _state_has_chart(self, state: str) -> bool:
+        try:
+            return b"chart" in bytes.fromhex(state)
+        except ValueError:
+            return False
+
     def _remember_workspace(self, workspace_id: str) -> None:
         panels = self.docks.visibility()
         panels["flow"] = self.orderflow.isVisible()
@@ -380,7 +426,11 @@ class MainWindow(QMainWindow):
         self.session.cfg.workspaces = self.workspace_book.export()
 
     def _show_flow_rail(self, on: bool) -> None:
-        self.orderflow.setVisible(on)
+        dock = getattr(self, "orderflow_dock", None)
+        if dock is not None:
+            dock.setVisible(on)
+        else:
+            self.orderflow.setVisible(on)
         if hasattr(self, "flow_action"):
             blocked = self.flow_action.blockSignals(True)
             self.flow_action.setChecked(on)

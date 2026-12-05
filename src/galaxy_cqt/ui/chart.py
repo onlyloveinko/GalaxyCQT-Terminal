@@ -278,7 +278,7 @@ class CandlePane(QWidget):
         self._shape_drag: dict | None = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setMinimumHeight(240)
+        self.setMinimumHeight(80)
 
     def set_candles(self, candles: list[Candle], overlays: dict) -> None:
         self.candles = list(candles)

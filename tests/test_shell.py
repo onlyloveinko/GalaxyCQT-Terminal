@@ -23,8 +23,8 @@ def test_tokens_match_the_v2_palette():
     assert TOKENS.negative == "#F05B64"
     assert TOKENS.accent == "#4C9AFF"
     assert TOKENS.warning == "#F0A34A"
-    assert TOKENS.font_sans == "IBM Plex Sans"
-    assert TOKENS.font_mono == "IBM Plex Mono"
+    assert TOKENS.font_sans == "Alibaba PuHuiTi 3.0"
+    assert TOKENS.font_mono == "Alibaba PuHuiTi 3.0"
 
 
 def test_workspace_presets_cover_the_five_desks():

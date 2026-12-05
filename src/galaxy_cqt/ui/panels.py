@@ -232,7 +232,7 @@ class BookLadder(QWidget):
         self.last = 0.0
         self.bucket = 1
         self._hits: list[tuple[int, float]] = []
-        self.setMinimumWidth(220)
+        self.setMinimumWidth(96)
 
     def set_bucket(self, bucket: int) -> None:
         self.bucket = max(1, int(bucket or 1))
